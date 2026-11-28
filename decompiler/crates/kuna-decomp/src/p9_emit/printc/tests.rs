@@ -14,6 +14,35 @@ use super::*;
 use crate::printlanguage::{parentheses, ReversePolish};
 
 #[test]
+fn max_line_size_bounds_the_comment_indent_and_survives_markup() {
+    let mut print = PrintC::new();
+    assert!(print.set_line_comment_indent(500).is_ok());
+    assert!(print.set_max_line_size(19).is_err());
+    print.set_max_line_size(40).unwrap();
+    assert!(print.set_line_comment_indent(40).is_err());
+    print.set_line_comment_indent(30).unwrap();
+    print.set_markup(true);
+    assert_eq!(print.emit_mut().get_max_line_size(), -1);
+    print.set_markup(false);
+    assert_eq!(print.emit_mut().get_max_line_size(), 40);
+    print.reset_wire_option_defaults();
+    assert_eq!(print.emit_mut().get_max_line_size(), -1);
+}
+
+#[test]
+fn go_output_never_breaks_lines() {
+    let mut print = PrintC::new();
+    print.set_max_line_size(40).unwrap();
+    print.set_name("go-language");
+    assert_eq!(print.emit_mut().get_max_line_size(), -1);
+    print.set_name("c-language");
+    assert_eq!(print.emit_mut().get_max_line_size(), 40);
+    print.set_name("go-language");
+    print.set_max_line_size(60).unwrap();
+    assert_eq!(print.emit_mut().get_max_line_size(), -1);
+}
+
+#[test]
 fn case_labels_without_ops_keep_their_numeric_value() {
     let mut print = PrintC::new();
     print.set_output_stream();
@@ -1412,6 +1441,8 @@ fn option_defaults_match_reset_defaults_printc() {
     // (kuna) DIV-37: boolean-context zero comparisons render in truthy form
     // (`option truthycond off` restores the explicit comparisons).
     assert!(o.truthy_cond);
+    // (kuna `truthycond ptrchain`) pointer operands of && / || keep their comparison.
+    assert!(o.truthy_ptr_chain);
     // (kuna) DIV-38: single-statement if bodies drop their braces
     // (`option braceelide off` restores the braced form).
     assert!(o.brace_elide);
@@ -2964,6 +2995,18 @@ mod w10_printc_cast_render {
             let text = printer.emit_mut().output_str();
             assert!(text.starts_with("SUB"), "{text}");
             assert!(!text.contains("union"), "{text}");
+            let lane = fd.new_constant(4, 2);
+            fd.op_set_input(op, lane, 1).unwrap();
+            let mut printer = PrintC::new();
+            printer.set_output_stream();
+            printer.op_push_ir(&fd, &arch, op, None);
+            let text = printer.emit_mut().output_str();
+            let expected = format!(
+                "(short)(((union {{ {} from; {} to; }}){{ .from = workspace }}).to >> 0x10)",
+                if size == 4 { "float" } else { "double" },
+                if size == 4 { "unsigned int" } else { "unsigned long long" }
+            );
+            assert_eq!(text, expected);
             let zero = fd.new_constant(4, 0);
             fd.op_set_input(op, zero, 1).unwrap();
             fd.vbank_mut().get_mut(source).unwrap().update_type(named(
