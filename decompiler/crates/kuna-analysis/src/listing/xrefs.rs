@@ -93,6 +93,9 @@ use super::kuna_unreadtable;
 use super::model::{FlowKind, FlowType, RawOp};
 #[path = "kuna_prefixreuse.rs"]
 mod kuna_prefixreuse;
+#[path = "kuna_machineblocks.rs"]
+mod kuna_machineblocks;
+pub use kuna_machineblocks::{BlockEnd, EdgeKind, EdgeTarget, MachineBlock, MachineBlocks, MachineEdge};
 
 /// ELF section-header flag `SHF_ALLOC` (the section occupies memory at runtime).
 const SHF_ALLOC: u64 = 0x2;
@@ -206,6 +209,10 @@ struct FlowGraph {
     insns: Vec<(u64, u32, bool)>,
     /// Branch and switch-case edges as `(from, to)`, ascending.
     jumps: Vec<(u64, u64)>,
+    /// (kuna `machineblocks`) The flow class of every instruction that does
+    /// not fall through, ascending by address: what a block that ends there
+    /// ends in.
+    stops: Vec<(u64, FlowKind)>,
     /// The entries a descent stops at, ascending.
     seeds: Vec<u64>,
 }
@@ -1446,6 +1453,9 @@ fn descend(
             }
             if let Some(flow) = st.flow.as_mut() {
                 flow.insns.push((vma, len, c.fall_through.is_some()));
+                if c.fall_through.is_none() {
+                    flow.stops.push((vma, c.flow.kind));
+                }
                 if !c.flow.is_call {
                     flow.jumps.extend(c.flows.iter().map(|&to| (vma, to)));
                 }
@@ -2184,6 +2194,8 @@ impl State {
             flow.seeds.dedup();
             flow.insns.sort_unstable_by_key(|&(vma, _, _)| vma);
             flow.jumps.sort_unstable();
+            flow.stops.sort_unstable_by_key(|&(vma, _)| vma);
+            flow.stops.dedup_by_key(|&mut (vma, _)| vma);
         }
         let body_owners = self.flow.as_ref().filter(|_| preserve_bodies)
             .map(|flow| flow.body_owners(&self.funcs));
@@ -3317,6 +3329,7 @@ mod tests {
             flow: Some(FlowGraph {
                 insns,
                 jumps: vec![(0x2006, 0x3000), (0x1001, 0x2004)],
+                stops: Vec::new(),
                 seeds: vec![0x3000, 0x1000, 0x3000, 0x2000],
             }),
             switches: Vec::new(),
