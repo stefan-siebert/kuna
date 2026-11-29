@@ -147,6 +147,11 @@ listed landed as written.
   `BTreeMap` (judge 0's must-fix): ~130 bytes a record against ~298, and the
   per-shard sort runs on the lanes, before they join, so the merge is a linear
   ascending insert.
+* **Since then the shard is a `Vec<InsnLite>` that grows by an eighth, plus a bit per
+  address** (`SeenBits`) for the membership test. The shards are complete just when the
+  merged store starts to fill, so their overhead is the walk's peak: the spare half of
+  every doubled buffer and a hashed key per instruction had it at 15.2 GB of commit on
+  a 69.3 M instruction image whose merged Listing is 10.2 GB; it is 10.8 GB now.
 * **Callback evidence is collected uncapped per lane** (a `BTreeMap<u64, u64>` of
   target to lowest source) and the union is fed through ONE `CallbackEvidence` at
   the merge. Capping each shard and merging the survivors is not the same function

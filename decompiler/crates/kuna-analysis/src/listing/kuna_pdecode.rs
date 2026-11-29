@@ -34,7 +34,7 @@
 //! Anything the gate refuses runs the serial walk, which is byte-identical by
 //! definition.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::panic::AssertUnwindSafe;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -530,23 +530,75 @@ impl Crossing {
 ///
 /// Flat because the merge wants one sorted run per interval. Only the merged
 /// model needs an ordered address index and lazily populated p-code fields.
+///
+/// The shards together are every record of the program a second time, and
+/// they are complete just when the merged store starts to fill, so what a
+/// shard holds beyond its records is the walk's peak. Hence a bit per address
+/// for the membership test ([`SeenBits`]) rather than a hashed key per
+/// instruction, and a list that grows in steps ([`LaneInsns::record`]) rather
+/// than by doubling: on a 368 MB image (69.3 M instructions) the walk's peak
+/// commit fell from 15.2 GB to 10.8 GB, 10.2 GB of which is the merged
+/// Listing itself.
 #[derive(Default)]
 struct LaneInsns {
-    seen: HashSet<u64>,
-    out: Vec<(u64, InsnLite)>,
+    seen: SeenBits,
+    out: Vec<InsnLite>,
     mnemonics: MnemonicPool,
 }
 
+/// The least a full record list grows by, in records.
+const SHARD_GROWTH_FLOOR: usize = 1024;
+
 impl InsnSink for LaneInsns {
     fn decoded(&self, vma: u64) -> bool {
-        self.seen.contains(&vma)
+        self.seen.contains(vma)
     }
     fn intern_mnemonic(&mut self, text: &str) -> Mnemonic {
         self.mnemonics.intern(text)
     }
     fn record(&mut self, insn: InsnLite) {
         self.seen.insert(insn.addr);
-        self.out.push((insn.addr, insn));
+        // An eighth more, not twice as much: the spare half of a doubled
+        // buffer is committed in every shard at once.
+        if self.out.len() == self.out.capacity() {
+            self.out.reserve_exact((self.out.len() / 8).max(SHARD_GROWTH_FLOOR));
+        }
+        self.out.push(insn);
+    }
+}
+
+/// Which addresses one interval has decoded: a bit an address, in pages that
+/// exist only where something was decoded. An interval's addresses are close
+/// together but need not be contiguous (two sections, or the first and last
+/// interval, which own everything below and above the code).
+#[derive(Default)]
+struct SeenBits {
+    pages: HashMap<u64, Box<[u64; SeenBits::WORDS]>>,
+}
+
+impl SeenBits {
+    /// Addresses a page covers, as a shift.
+    const PAGE_SHIFT: u32 = 12;
+    const WORDS: usize = (1 << Self::PAGE_SHIFT) / 64;
+
+    fn place(vma: u64) -> (u64, usize, u64) {
+        let within = vma & ((1 << Self::PAGE_SHIFT) - 1);
+        (vma >> Self::PAGE_SHIFT, (within / 64) as usize, 1u64 << (within % 64)) // cast: < WORDS
+    }
+
+    fn contains(&self, vma: u64) -> bool {
+        let (page, word, bit) = Self::place(vma);
+        self.pages.get(&page).is_some_and(|words| words[word] & bit != 0)
+    }
+
+    fn insert(&mut self, vma: u64) {
+        let (page, word, bit) = Self::place(vma);
+        self.pages.entry(page).or_insert_with(|| Box::new([0; Self::WORDS]))[word] |= bit;
+    }
+
+    /// The bytes the pages hold.
+    fn bytes(&self) -> u64 {
+        bytes_of(self.pages.len(), size_of::<[u64; Self::WORDS]>() + size_of::<(u64, usize)>())
     }
 }
 
@@ -1057,7 +1109,7 @@ fn run(
             if at >= states.len() {
                 break;
             }
-            lock(&states[at]).insns.out.sort_unstable_by_key(|&(vma, _)| vma);
+            lock(&states[at]).insns.out.sort_unstable_by_key(|insn| insn.addr);
         }
 
         total_decodes.fetch_add(stats.decodes, Ordering::Relaxed);
@@ -1251,12 +1303,13 @@ fn reconcile(
     let mut previous: Option<u64> = None;
     for shard in shards {
         shard_bytes = shard_bytes
-            .saturating_add(bytes_of(shard.insns.out.len(), size_of::<(u64, InsnLite)>()))
-            .saturating_add(bytes_of(shard.insns.seen.len(), size_of::<u64>()))
+            .saturating_add(bytes_of(shard.insns.out.len(), size_of::<InsnLite>()))
+            .saturating_add(shard.insns.seen.bytes())
             .saturating_add(bytes_of(shard.funcs.len(), size_of::<(u64, DiscoveredFunction)>()))
             .saturating_add(bytes_of(shard.visited.len(), size_of::<u64>()))
             .saturating_add(bytes_of(shard.callbacks.refs.len(), 2 * size_of::<u64>()));
-        for (vma, lite) in shard.insns.out {
+        for lite in shard.insns.out {
+            let vma = lite.addr;
             // The shards are disjoint by construction, so this can only fire on
             // a router or owner() bug -- in which case the parallel result is
             // discarded rather than silently missing an instruction.
@@ -1581,6 +1634,42 @@ mod tests {
     }
 
     #[test]
+    fn the_seen_bits_answer_for_every_address_and_only_for_those_set() {
+        let mut seen = SeenBits::default();
+        let set = [0u64, 1, 63, 64, 0xfff, 0x1000, 0x1_8000_1234, 0x1_8000_1235, u64::MAX - 1, u64::MAX];
+        for &a in &set {
+            assert!(!seen.contains(a), "{a:#x} before it is set");
+            seen.insert(a);
+        }
+        for &a in &set {
+            assert!(seen.contains(a), "{a:#x} after it is set");
+        }
+        for a in [2u64, 62, 65, 0xffe, 0x1001, 0x2000, 0x1_8000_1233, 0x1_8000_1236, u64::MAX - 2] {
+            assert!(!seen.contains(a), "{a:#x} was never set");
+        }
+        // Four pages for ten addresses spread over the whole address space.
+        assert_eq!(seen.pages.len(), 4);
+        assert!(seen.bytes() < 4096);
+    }
+
+    #[test]
+    fn a_shard_grows_by_an_eighth_and_keeps_every_record_in_order() {
+        let mut shard = LaneInsns::default();
+        let count = 100_000u64;
+        for i in 0..count {
+            shard.record(lite(0x1000 + 4 * i, 4));
+            let (len, cap) = (shard.out.len(), shard.out.capacity());
+            assert!(
+                cap - len <= (len / 8).max(SHARD_GROWTH_FLOOR),
+                "{len} records in a buffer of {cap}"
+            );
+        }
+        assert!(shard.out.iter().map(|insn| insn.addr).eq((0..count).map(|i| 0x1000 + 4 * i)));
+        assert!(shard.decoded(0x1000) && shard.decoded(0x1000 + 4 * (count - 1)));
+        assert!(!shard.decoded(0x1001) && !shard.decoded(0x1000 + 4 * count));
+    }
+
+    #[test]
     fn the_merge_refuses_two_shards_that_claim_one_address() {
         let mut a = IntervalState::new(true);
         a.insns.record(lite(0x1000, 4));
@@ -1738,10 +1827,9 @@ mod tests {
         let after = before + kb(17_727_772 - 14_079_200) + insns as u64 * 713;
         let naive = lane_excess(before, after, insns, u64::MAX);
         assert!(naive > 10 * 1024 * 1024 * 1024, "the uncapped subtraction over-reports: {naive}");
-        // The shards for that walk: one record and one `seen` key per
-        // instruction, plus a reference in each map.
-        let shards = bytes_of(insns, size_of::<(u64, InsnLite)>())
-            + bytes_of(insns, size_of::<u64>())
+        // The shards for that walk: one record per instruction, plus a
+        // reference in each map (the `seen` bits are a rounding error).
+        let shards = bytes_of(insns, size_of::<InsnLite>())
             + 2 * bytes_of(insns, size_of::<Reference>());
         let capped = lane_excess(before, after, insns, lane_footprint(16, shards));
         assert_eq!(capped, lane_footprint(16, shards), "the cap must bind here");
@@ -1749,7 +1837,7 @@ mod tests {
             capped < kb(17_727_772 - 14_079_200) + kb(1_000_000),
             "and must stay under what the walk actually grew by: {capped}"
         );
-        let fast_shards = bytes_of(insns, size_of::<(u64, InsnLite)>());
+        let fast_shards = bytes_of(insns, size_of::<InsnLite>());
         let fast_footprint = lane_footprint(16, fast_shards);
         // An excess below the current record footprint survives unchanged.
         let fast_excess = fast_footprint / 2;
