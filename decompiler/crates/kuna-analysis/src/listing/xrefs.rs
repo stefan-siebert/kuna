@@ -492,6 +492,20 @@ impl XrefIndex {
         self.veneers.iter().map(|(&entry, veneer)| (entry, veneer.slot)).collect()
     }
 
+    /// (kuna `machineblocks`) Every call and branch reference the walk filed,
+    /// in target order: the rows a call graph is made of. A branch row inside
+    /// one function is among them; whose function an instruction is, is the
+    /// reader's to decide ([`Self::function_containing`], or its own inventory).
+    pub fn control_refs(&self) -> impl Iterator<Item = &Xref> {
+        self.refs.iter().filter(|r| matches!(r.kind, XrefKind::Call | XrefKind::Jump))
+    }
+
+    /// (kuna `machineblocks`) The decoded `CALLIND` sites' functions, as
+    /// [`Self::has_indirect_calls`] answers one by one.
+    pub fn indirect_callers(&self) -> impl Iterator<Item = u64> + '_ {
+        self.indirect_callers.iter().copied()
+    }
+
     /// Everything the single instruction at `vma` references.
     pub fn refs_from_instruction(&self, vma: u64) -> Vec<&Xref> {
         let lo = self.by_source.partition_point(|&i| self.refs[i].from < vma);
@@ -835,6 +849,25 @@ pub fn build_measured_at(
     descend(file, arch, translate, seeds, &cases, (&[], &[]), true, roots, switches)
 }
 
+/// (kuna `machineblocks`) [`build`] confined to the functions entered at
+/// `roots`, as [`build_measured_at`] is, without the successor graph.
+///
+/// For a caller that walks a program in slices on several engines at once —
+/// the walk is serial — and joins the control-flow references of each
+/// ([`XrefIndex::control_refs`]). Every one of `seeds` still bounds a descent,
+/// so the slices decode what the whole walk decodes of their roots; a function
+/// the whole walk would discover behind a call and that is in no slice's
+/// `roots` is not entered by any.
+pub fn build_at(
+    file: &object::File,
+    arch: &Architecture,
+    translate: &dyn Translate,
+    seeds: &[u64],
+    roots: &[u64],
+) -> XrefIndex {
+    descend(file, arch, translate, seeds, &[], (&[], &[]), false, roots, &[])
+}
+
 /// [`build`], plus the addresses the CALLER named.
 ///
 /// A recursive descent answers for the code it can reach, and the one address a
@@ -1077,6 +1110,7 @@ fn descend(
     // Candidates are undefined in the initial partition; only later decodes can cover them.
     let mut recovered_spans: BTreeMap<u64, u32> = BTreeMap::new();
 
+    let root_set: HashSet<u64> = roots.iter().copied().collect();
     let mut func_queue: VecDeque<u64> = seed_set.iter().copied().collect();
     let mut walked: HashSet<u64> = HashSet::new();
 
@@ -1113,7 +1147,7 @@ fn descend(
         // before an interior candidate can become a boundary.
         let entry = match func_queue.pop_front() {
             // (kuna `machineblocks`) A walk confined to `roots` enters nothing else.
-            Some(entry) if !roots.is_empty() && !roots.contains(&entry) => continue,
+            Some(entry) if !root_set.is_empty() && !root_set.contains(&entry) => continue,
             Some(entry) => entry,
             None if prologues && !prologues_done => {
                 prologues_done = true;
