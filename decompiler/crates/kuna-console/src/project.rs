@@ -991,6 +991,7 @@ pub fn decompile_pulled(
                 prog.arch_mut().print_mut().restore_line_size(line_size);
                 fd.set_display_name(&original_display);
                 let ranges = crate::kuna_coverage::output_ranges(prog, &fd);
+                crate::kuna_regions::observe(prog, &fd);
                 match rendered {
                     Ok((code, variables, types, (globals, field_calls, call_declarations, callwide_prototypes), proto, line_mappings, callee_hints, detail, (pointerargs, warnings), stack_objects)) => {
                     crate::assertions::verify_printed(prog, &fd, &code, &replayed);
