@@ -64,9 +64,32 @@ pub struct Region {
     pub ranges: Vec<(u64, u64)>,
 }
 
+/// One jump table the decompile recovered: the dispatching instruction and
+/// the distinct addresses its cases lead to, ascending.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Switch {
+    /// Address of the computed jump.
+    pub dispatch: u64,
+    /// Where its cases lead.
+    pub targets: Vec<u64>,
+}
+
+/// What a decompile left for the host that asked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Structure {
+    /// The structure tree, in pre-order; empty when the function was never
+    /// structured.
+    pub regions: Vec<Region>,
+    /// The jump tables the decompiler recovered, by dispatch address. Its
+    /// data flow resolves tables the reference walk
+    /// (`kuna_analysis::listing::xrefs`) cannot read from the instructions
+    /// alone; a host hands them to `build_measured_at`.
+    pub switches: Vec<Switch>,
+}
+
 thread_local! {
-    /// `Some` while a host on this thread wants the next function's tree.
-    static WANTED: RefCell<Option<Vec<Region>>> = const { RefCell::new(None) };
+    /// `Some` while a host on this thread wants the next function's structure.
+    static WANTED: RefCell<Option<Structure>> = const { RefCell::new(None) };
 }
 
 /// A request for the tree of the next function decompiled on this thread.
@@ -75,13 +98,13 @@ pub struct Collect(());
 impl Collect {
     /// Arm the observation. Dropping the value disarms it.
     pub fn begin() -> Collect {
-        WANTED.with(|wanted| *wanted.borrow_mut() = Some(Vec::new()));
+        WANTED.with(|wanted| *wanted.borrow_mut() = Some(Structure::default()));
         Collect(())
     }
 
-    /// The tree the last decompile left; empty when none ran, or it failed
+    /// What the last decompile left; empty when none ran, or it failed
     /// before its function was printed.
-    pub fn take(self) -> Vec<Region> {
+    pub fn take(self) -> Structure {
         WANTED.with(|wanted| wanted.borrow_mut().take()).unwrap_or_default()
     }
 }
@@ -97,9 +120,27 @@ pub(crate) fn observe(prog: &ConsoleProgram, fd: &Funcdata) {
     WANTED.with(|wanted| {
         let mut wanted = wanted.borrow_mut();
         if wanted.is_some() {
-            *wanted = Some(regions(prog, fd));
+            *wanted = Some(Structure { regions: regions(prog, fd), switches: switches(prog, fd) });
         }
     });
+}
+
+/// The jump tables `fd`'s decompile recovered.
+pub fn switches(prog: &ConsoleProgram, fd: &Funcdata) -> Vec<Switch> {
+    let mut out: Vec<Switch> = (0..fd.num_jump_tables())
+        .map(|i| fd.get_jump_table(i))
+        .filter(|table| table.is_recovered())
+        .map(|table| {
+            let mut targets: Vec<u64> = (0..table.num_entries())
+                .map(|entry| prog.output_code_offset(table.get_address_by_index(entry).get_offset()))
+                .collect();
+            targets.sort_unstable();
+            targets.dedup();
+            Switch { dispatch: prog.output_code_offset(table.get_op_address().get_offset()), targets }
+        })
+        .collect();
+    out.sort_by_key(|switch| switch.dispatch);
+    out
 }
 
 /// The structure tree of a decompiled function, in pre-order. Empty when the
@@ -172,7 +213,7 @@ mod tests {
         assert!(WANTED.with(|wanted| wanted.borrow().is_none()));
         let request = Collect::begin();
         assert!(WANTED.with(|wanted| wanted.borrow().is_some()));
-        assert!(request.take().is_empty());
+        assert_eq!(request.take(), Structure::default());
         assert!(WANTED.with(|wanted| wanted.borrow().is_none()));
         drop(Collect::begin());
         assert!(WANTED.with(|wanted| wanted.borrow().is_none()));

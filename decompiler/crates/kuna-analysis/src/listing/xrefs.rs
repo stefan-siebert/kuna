@@ -788,7 +788,7 @@ pub fn build(
     translate: &dyn Translate,
     seeds: &[u64],
 ) -> XrefIndex {
-    descend(file, arch, translate, seeds, &[], (&[], &[]), false, &[])
+    descend(file, arch, translate, seeds, &[], (&[], &[]), false, &[], &[])
 }
 
 /// [`build`], also keeping the successor graph
@@ -801,7 +801,7 @@ pub fn build_measured(
     translate: &dyn Translate,
     seeds: &[u64],
 ) -> XrefIndex {
-    descend(file, arch, translate, seeds, &[], (&[], &[]), true, &[])
+    descend(file, arch, translate, seeds, &[], (&[], &[]), true, &[], &[])
 }
 
 /// (kuna `machineblocks`) [`build_measured`] confined to the functions entered
@@ -813,14 +813,26 @@ pub fn build_measured(
 /// ([`XrefIndex::machine_blocks`]) now, not the program's after a walk of all
 /// of it. The index answers for the roots only: what it says about any other
 /// function is whatever the roots' own bodies reach.
+///
+/// `switches` are computed jumps whose targets the caller already knows —
+/// `(dispatch, case targets)`, as a decompile of the function recovered them
+/// (`Funcdata::get_jump_table`). The walk reads a table from the instructions
+/// around the dispatch alone and resolves fewer than the decompiler's data
+/// flow does; a table given here is decoded from its cases and joined to its
+/// dispatch in the successor graph, so the blocks it reaches are not missing.
+/// It files no reference: what the walk itself proved is unchanged.
 pub fn build_measured_at(
     file: &object::File,
     arch: &Architecture,
     translate: &dyn Translate,
     seeds: &[u64],
     roots: &[u64],
+    switches: &[(u64, Vec<u64>)],
 ) -> XrefIndex {
-    descend(file, arch, translate, seeds, &[], (&[], &[]), true, roots)
+    // A case body is decoded as the walk decodes an address its caller named:
+    // once the roots are drained, and only where nothing decoded it yet.
+    let cases: Vec<u64> = switches.iter().flat_map(|(_, targets)| targets.iter().copied()).collect();
+    descend(file, arch, translate, seeds, &cases, (&[], &[]), true, roots, switches)
 }
 
 /// [`build`], plus the addresses the CALLER named.
@@ -842,7 +854,7 @@ pub fn build_with_focus(
     seeds: &[u64],
     focus: &[u64],
 ) -> XrefIndex {
-    descend(file, arch, translate, seeds, focus, (&[], &[]), false, &[])
+    descend(file, arch, translate, seeds, focus, (&[], &[]), false, &[], &[])
 }
 
 /// [`build_with_focus`], where a focus address may also lie in one of
@@ -862,7 +874,7 @@ pub fn build_with_unflagged_focus(
     unflagged: &[(u64, u64)],
     declared: &[u64],
 ) -> XrefIndex {
-    descend(file, arch, translate, seeds, focus, (unflagged, declared), false, &[])
+    descend(file, arch, translate, seeds, focus, (unflagged, declared), false, &[], &[])
 }
 
 /// The walk behind every `build*`.
@@ -897,6 +909,7 @@ fn descend(
     (unflagged, declared): (&[(u64, u64)], &[u64]),
     measure: bool,
     roots: &[u64],
+    given_switches: &[(u64, Vec<u64>)],
 ) -> XrefIndex {
     let Some(code_space) = arch.manage().get_default_code_space().map(Rc::clone) else {
         return empty();
@@ -1849,6 +1862,15 @@ fn descend(
         }
     }
 
+    // (kuna `machineblocks`) The caller's switches: successors only, joined
+    // to a dispatch the walk decoded.
+    if let Some(flow) = st.flow.as_mut() {
+        for (dispatch, targets) in given_switches {
+            if st.decoded.contains(dispatch) {
+                flow.jumps.extend(targets.iter().map(|&to| (*dispatch, to)));
+            }
+        }
+    }
     let mut index = st.finish(veneers, preserve_bodies);
     for stub in crate::loader::elf_plt::defined::stubs(file) {
         index.export_plt.entry(stub.definition).or_default().push(stub);

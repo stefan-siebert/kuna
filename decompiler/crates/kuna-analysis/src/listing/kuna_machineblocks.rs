@@ -201,7 +201,11 @@ fn cut(flow: &FlowGraph, dispatches: BTreeSet<u64>, entry: u64) -> Option<Machin
         let (_, _, falls) = flow.insns[at(block.last)?];
         let targets: BTreeSet<u64> = jumps_of(block.last).collect();
         let stop = flow.stops.binary_search_by_key(&block.last, |&(vma, _)| vma).ok().map(|i| flow.stops[i].1);
-        let switch = dispatches.contains(&block.last) || (!falls && targets.len() > 1);
+        // A computed jump with targets is a switch whoever read its table:
+        // the walk, or a caller that handed the cases in.
+        let switch = dispatches.contains(&block.last)
+            || stop == Some(FlowKind::ComputedJump)
+            || (!falls && targets.len() > 1);
         block.end_kind = match (falls, targets.is_empty()) {
             (true, true) => BlockEnd::FallThrough,
             (true, false) => BlockEnd::ConditionalBranch,
@@ -333,6 +337,21 @@ mod tests {
             &[0x10],
         );
         let got = cut(&one, BTreeSet::from([0x10]), 0x10).unwrap();
+        assert_eq!(got.blocks[0].end_kind, BlockEnd::Switch);
+        assert_eq!(got.edges, [edge(0, EdgeKind::Case, 1)]);
+    }
+
+    /// A table the caller handed in is in no list of tables the walk read; its
+    /// dispatch is still a switch, by the computed jump it ends in.
+    #[test]
+    fn a_computed_jump_with_targets_is_a_switch_without_a_table_row() {
+        let flow = graph(
+            &[(0x10, 3, false), (0x20, 1, false)],
+            &[(0x10, 0x20)],
+            &[(0x10, FlowKind::ComputedJump), (0x20, FlowKind::Return)],
+            &[0x10],
+        );
+        let got = cut(&flow, BTreeSet::new(), 0x10).unwrap();
         assert_eq!(got.blocks[0].end_kind, BlockEnd::Switch);
         assert_eq!(got.edges, [edge(0, EdgeKind::Case, 1)]);
     }
