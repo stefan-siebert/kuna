@@ -788,7 +788,7 @@ pub fn build(
     translate: &dyn Translate,
     seeds: &[u64],
 ) -> XrefIndex {
-    descend(file, arch, translate, seeds, &[], (&[], &[]), false)
+    descend(file, arch, translate, seeds, &[], (&[], &[]), false, &[])
 }
 
 /// [`build`], also keeping the successor graph
@@ -801,7 +801,26 @@ pub fn build_measured(
     translate: &dyn Translate,
     seeds: &[u64],
 ) -> XrefIndex {
-    descend(file, arch, translate, seeds, &[], (&[], &[]), true)
+    descend(file, arch, translate, seeds, &[], (&[], &[]), true, &[])
+}
+
+/// (kuna `machineblocks`) [`build_measured`] confined to the functions entered
+/// at `roots`: only they are walked, while every one of `seeds` still bounds a
+/// descent as it does in the whole walk. A callee is filed as a reference and
+/// not entered.
+///
+/// For a caller that wants one function's successor graph
+/// ([`XrefIndex::machine_blocks`]) now, not the program's after a walk of all
+/// of it. The index answers for the roots only: what it says about any other
+/// function is whatever the roots' own bodies reach.
+pub fn build_measured_at(
+    file: &object::File,
+    arch: &Architecture,
+    translate: &dyn Translate,
+    seeds: &[u64],
+    roots: &[u64],
+) -> XrefIndex {
+    descend(file, arch, translate, seeds, &[], (&[], &[]), true, roots)
 }
 
 /// [`build`], plus the addresses the CALLER named.
@@ -823,7 +842,7 @@ pub fn build_with_focus(
     seeds: &[u64],
     focus: &[u64],
 ) -> XrefIndex {
-    descend(file, arch, translate, seeds, focus, (&[], &[]), false)
+    descend(file, arch, translate, seeds, focus, (&[], &[]), false, &[])
 }
 
 /// [`build_with_focus`], where a focus address may also lie in one of
@@ -843,7 +862,7 @@ pub fn build_with_unflagged_focus(
     unflagged: &[(u64, u64)],
     declared: &[u64],
 ) -> XrefIndex {
-    descend(file, arch, translate, seeds, focus, (unflagged, declared), false)
+    descend(file, arch, translate, seeds, focus, (unflagged, declared), false, &[])
 }
 
 /// The walk behind every `build*`.
@@ -868,6 +887,7 @@ pub fn build_with_unflagged_focus(
 ///
 /// (kuna) On an ARM image a PLT stub's partial sums are not
 /// references, its slot is ([`super::kuna_pltstub`]).
+#[allow(clippy::too_many_arguments)]
 fn descend(
     file: &object::File,
     arch: &Architecture,
@@ -876,6 +896,7 @@ fn descend(
     focus: &[u64],
     (unflagged, declared): (&[(u64, u64)], &[u64]),
     measure: bool,
+    roots: &[u64],
 ) -> XrefIndex {
     let Some(code_space) = arch.manage().get_default_code_space().map(Rc::clone) else {
         return empty();
@@ -1069,10 +1090,17 @@ fn descend(
     let mut stopped_direct_calls = BTreeMap::<u64, u64>::new();
 
     loop {
+        // (kuna cancel) A walk the host took back ends here, with what it has;
+        // whoever asked for the index discards it.
+        if kuna_decomp::kuna_cancel::requested() {
+            break;
+        }
         // Drain known entries first, then merge recovered roots and focus addresses
         // in address order. Earlier entries claim their full instruction spans
         // before an interior candidate can become a boundary.
         let entry = match func_queue.pop_front() {
+            // (kuna `machineblocks`) A walk confined to `roots` enters nothing else.
+            Some(entry) if !roots.is_empty() && !roots.contains(&entry) => continue,
             Some(entry) => entry,
             None if prologues && !prologues_done => {
                 prologues_done = true;
