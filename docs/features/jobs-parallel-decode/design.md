@@ -173,6 +173,11 @@ listed landed as written.
   the test-only `KUNA_DECODE_FAULT=<lane>`.
 * **The DIV row is DIV-169**, not DIV-164: five rows landed between the design and
   the implementation, two of them while this branch was in review.
+* **The cut is by seeds and then by bytes.** An interval the seed cut leaves with more
+  than twice its share of the executable bytes is cut again into pieces of about one
+  share (`Intervals::split_oversized`). The design assumed code follows the seeds; a PE
+  with split functions has a stretch of `.text` with no seeds at all (chained unwind
+  records), which one lane then walked alone.
 * **A `MAX_ROUNDS = 1024` runaway guard** exists, which the design body deliberately
   did not adopt as policy (a seed-starved image is still correct at 8 rounds).
   Tripping it is a `round limit` refusal, i.e. a serial re-walk.

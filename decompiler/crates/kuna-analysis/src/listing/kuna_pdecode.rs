@@ -2,7 +2,9 @@
 //! ownership with bulk-synchronous reconciliation.
 //!
 //! One rule, enforced by construction: **a lane decodes only the addresses it
-//! owns**. The sorted seed list is cut into `32 x lanes` address intervals;
+//! owns**. The sorted seed list is cut into `32 x lanes` address intervals,
+//! and an interval left holding more than twice its share of the executable
+//! bytes is cut again by bytes ([`Intervals::split_oversized`]);
 //! every address in the program belongs to exactly one interval; a successor
 //! that falls outside a lane's interval is handed to the interval that owns it
 //! instead of being decoded locally. Exactly-once decode is preserved with no
@@ -94,6 +96,14 @@ pub const MAX_DECODE_LANES: usize = 32;
 /// instruction program, so the dynamic-claim makespan tail is under a second;
 /// `128` bought 0.2 points more.
 const INTERVALS_PER_LANE: usize = 32;
+
+/// How many of its shares of the executable bytes an interval may hold before
+/// [`Intervals::split_oversized`] cuts it. Two, so that the uneven function
+/// sizes of an ordinary image cut little (57 pieces added to 512 intervals on
+/// a 139 MB x86-64 ELF, the walk's time unchanged) and a stretch without
+/// seeds is cut to pieces (341 added on a 368 MB PE with split functions,
+/// the walk 96 s before and 14 s after on 16 lanes).
+const OVERSIZED_SHARES: u64 = 2;
 
 /// The most intervals a lane may be cut into. The cut is a measurement knob, and
 /// the count sizes a `Vec<Mutex<IntervalState>>`: unclamped it is an allocation
@@ -425,6 +435,59 @@ impl Intervals {
         Intervals { bounds }
     }
 
+    /// Cut every interval that holds more than [`OVERSIZED_SHARES`] `k`ths of
+    /// the executable bytes into pieces of about one `k`th each.
+    ///
+    /// The seed cut spreads the *seeds* evenly, and with them the code only
+    /// where code has seeds. Code that is no function's entry has none: a PE
+    /// built with split functions keeps the split-off parts in one stretch of
+    /// `.text`, described by chained unwind records that
+    /// `entry::pe_entry` rightly does not seed. That stretch falls into a
+    /// single interval, is reached only by crossings, and one lane then walks
+    /// it alone. `spans` is [`exec_spans`]' list. The new cut points are
+    /// addresses, not entries; ownership needs no more than that.
+    fn split_oversized(&mut self, spans: &[(u64, u64)], k: usize) {
+        let total: u64 = spans.iter().map(|&(lo, hi)| hi - lo).sum();
+        let share = total / (k.max(1) as u64);
+        if share == 0 {
+            return;
+        }
+        let mut cuts: Vec<u64> = Vec::new();
+        for pair in self.bounds.windows(2) {
+            let (lo, hi) = (pair[0], pair[1]);
+            // The executable spans this interval overlaps, clipped to it.
+            let first = spans.partition_point(|&(_, end)| end <= lo);
+            let inside = spans[first..]
+                .iter()
+                .take_while(|&&(start, _)| start < hi)
+                .map(|&(start, end)| (start.max(lo), end.min(hi)));
+            let held: u64 = inside.clone().map(|(start, end)| end - start).sum();
+            if held <= share.saturating_mul(OVERSIZED_SHARES) {
+                continue;
+            }
+            let pieces = held.div_ceil(share);
+            let each = held / pieces;
+            let mut run = 0u64;
+            let mut made = 1u64;
+            for (start, end) in inside {
+                let mut at = start;
+                while made < pieces && run + (end - at) >= each {
+                    at += each - run;
+                    cuts.push(at);
+                    made += 1;
+                    run = 0;
+                }
+                run += end - at;
+            }
+        }
+        if cuts.is_empty() {
+            return;
+        }
+        self.bounds.extend(cuts);
+        self.bounds.sort_unstable();
+        self.bounds.dedup();
+    }
+
     fn len(&self) -> usize {
         self.bounds.len() - 1
     }
@@ -440,8 +503,10 @@ impl Intervals {
 }
 
 // A [`Crossing`] carries its owner as a `u32`, and both caps are enforced before
-// the cut, so the narrowing at the two `Router` sites cannot wrap.
-const _: () = assert!(MAX_DECODE_LANES * MAX_INTERVALS_PER_LANE <= u32::MAX as usize);
+// the cut, so the narrowing at the two `Router` sites cannot wrap. Twice the
+// product: [`Intervals::split_oversized`] adds fewer pieces than the seed cut
+// was asked for.
+const _: () = assert!(2 * MAX_DECODE_LANES * MAX_INTERVALS_PER_LANE <= u32::MAX as usize);
 
 /// A successor handed to the interval that owns it.
 #[derive(Debug, Clone, Copy)]
@@ -666,8 +731,9 @@ fn admit<'a>(plan: &'a WalkPlan, inputs: &ParallelInputs<'_>) -> Result<Admitted
         }
     }
 
-    let intervals =
-        Intervals::new(inputs.seeds, plan.lanes.saturating_mul(plan.intervals_per_lane));
+    let asked = plan.lanes.saturating_mul(plan.intervals_per_lane);
+    let mut intervals = Intervals::new(inputs.seeds, asked);
+    intervals.split_oversized(&exec_spans(inputs.exec_ranges), asked);
     let mut counts = vec![0usize; intervals.len()];
     for &s in inputs.seeds {
         counts[intervals.owner(s)] += 1;
@@ -682,24 +748,22 @@ fn admit<'a>(plan: &'a WalkPlan, inputs: &ParallelInputs<'_>) -> Result<Admitted
 /// PT_LOAD segments, which nest, and a doubly-counted image would clear the size
 /// floor on half the real bytes.
 fn exec_bytes(ranges: &[(u64, u64)]) -> u64 {
-    let mut spans: Vec<(u64, u64)> = ranges.iter().copied().filter(|&(lo, hi)| hi > lo).collect();
-    spans.sort_unstable();
-    let mut total = 0u64;
-    let mut covered: Option<(u64, u64)> = None;
-    for (lo, hi) in spans {
-        match covered {
-            Some((clo, chi)) if lo <= chi => covered = Some((clo, chi.max(hi))),
-            Some((clo, chi)) => {
-                total = total.saturating_add(chi - clo);
-                covered = Some((lo, hi));
-            }
-            None => covered = Some((lo, hi)),
+    exec_spans(ranges).iter().fold(0u64, |total, &(lo, hi)| total.saturating_add(hi - lo))
+}
+
+/// The executable ranges as ascending, disjoint, non-empty spans: nested and
+/// abutting ranges merged, so an address counts once.
+fn exec_spans(ranges: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut sorted: Vec<(u64, u64)> = ranges.iter().copied().filter(|&(lo, hi)| hi > lo).collect();
+    sorted.sort_unstable();
+    let mut spans: Vec<(u64, u64)> = Vec::with_capacity(sorted.len());
+    for (lo, hi) in sorted {
+        match spans.last_mut() {
+            Some((_, covered)) if lo <= *covered => *covered = (*covered).max(hi),
+            _ => spans.push((lo, hi)),
         }
     }
-    if let Some((clo, chi)) = covered {
-        total = total.saturating_add(chi - clo);
-    }
-    total
+    spans
 }
 
 // --- the lanes ---------------------------------------------------------------
@@ -1349,6 +1413,90 @@ mod tests {
         assert_eq!(iv.owner(0x7ff), 0);
         assert_eq!(iv.owner(0x800), 1);
         assert_eq!(iv.owner(u64::MAX), 1);
+    }
+
+    /// The executable bytes interval `i` of `iv` holds.
+    fn held(iv: &Intervals, spans: &[(u64, u64)], i: usize) -> u64 {
+        let (lo, hi) = (iv.bounds[i], iv.bounds[i + 1]);
+        spans.iter().map(|&(start, end)| end.min(hi).saturating_sub(start.max(lo))).sum()
+    }
+
+    #[test]
+    fn a_stretch_without_seeds_is_cut_by_its_bytes() {
+        // Sixteen seeds in the first 4 KiB of a 1 MiB section: the split-function
+        // layout, where the rest is reached only by jumps.
+        let seeds: Vec<u64> = (0..16u64).map(|i| 0x1000 + i * 0x100).collect();
+        let spans = [(0x1000u64, 0x10_1000u64)];
+        let k = 8usize;
+        let seeded = ivs(&seeds, k);
+        let share = 0x10_0000 / k as u64;
+        assert!(
+            (0..seeded.len()).any(|i| held(&seeded, &spans, i) > 6 * share),
+            "the seed cut alone leaves one interval nearly the whole section"
+        );
+
+        let mut iv = ivs(&seeds, k);
+        iv.split_oversized(&spans, k);
+        assert_eq!(iv.bounds[0], 0);
+        assert_eq!(*iv.bounds.last().unwrap(), u64::MAX);
+        assert!(iv.bounds.windows(2).all(|w| w[0] < w[1]), "bounds ascend strictly");
+        assert!(seeded.bounds.iter().all(|b| iv.bounds.contains(b)), "no seed cut is lost");
+        for i in 0..iv.len() {
+            assert!(
+                held(&iv, &spans, i) <= OVERSIZED_SHARES * share,
+                "interval {i} still holds {:#x} bytes",
+                held(&iv, &spans, i)
+            );
+        }
+        assert!(iv.len() <= seeded.len() + k, "fewer pieces are added than the cut was asked for");
+        // Ownership stays total over the new bounds.
+        for &b in &iv.bounds {
+            for a in [b.saturating_sub(1), b, b.saturating_add(1)] {
+                let owner = iv.owner(a);
+                assert!(a >= iv.bounds[owner]);
+                assert!(a < iv.bounds[owner + 1] || owner + 1 == iv.len());
+            }
+        }
+    }
+
+    #[test]
+    fn evenly_seeded_code_keeps_the_seed_cut() {
+        let seeds: Vec<u64> = (0..64u64).map(|i| 0x1000 + i * 0x400).collect();
+        let spans = [(0x1000u64, 0x1000 + 64 * 0x400)];
+        let mut iv = ivs(&seeds, 8);
+        let before = iv.bounds.clone();
+        iv.split_oversized(&spans, 8);
+        assert_eq!(iv.bounds, before);
+        // Nothing executable, or less of it than there are intervals: no cut.
+        iv.split_oversized(&[], 8);
+        iv.split_oversized(&[(0x1000, 0x1004)], 8);
+        assert_eq!(iv.bounds, before);
+    }
+
+    #[test]
+    fn a_byte_cut_falls_in_code_and_never_in_the_gap_between_sections() {
+        // One seed, two sections 4 GiB apart: every added bound lies inside a
+        // section or on its end, and the bytes on both sides are counted.
+        let spans = [(0x1000u64, 0x9000u64), (0x1_0000_1000, 0x1_0000_9000)];
+        let mut iv = ivs(&[0x1000u64], 1);
+        iv.split_oversized(&spans, 8);
+        assert_eq!(iv.len(), 8);
+        for &b in &iv.bounds[1..iv.len()] {
+            assert!(
+                spans.iter().any(|&(start, end)| b > start && b <= end),
+                "bound {b:#x} is outside every section"
+            );
+        }
+        for i in 0..iv.len() {
+            assert_eq!(held(&iv, &spans, i), 0x2000, "interval {i}");
+        }
+    }
+
+    #[test]
+    fn executable_spans_merge_nested_and_abutting_ranges() {
+        let ranges = [(0x4000u64, 0x6000u64), (0x1000, 0x5000), (0x2000, 0x3000), (0x6000, 0x7000), (0x9000, 0x9000)];
+        assert_eq!(exec_spans(&ranges), vec![(0x1000, 0x7000)]);
+        assert_eq!(exec_spans(&[(0x8000, 0x9000), (0x1000, 0x2000)]), vec![(0x1000, 0x2000), (0x8000, 0x9000)]);
     }
 
     #[test]

@@ -8408,7 +8408,16 @@ bulk-synchronously: each claims intervals from an atomic cursor, runs them to
 local quiescence, delivers its crossings into the owners' inboxes at a barrier,
 and repeats until a round delivers nothing. Two rounds on that binary, eight on a
 seed-starved image; the worst case is the longest chain of interval-crossing
-discovered-function edges. The shards are then unioned in address order: the
+discovered-function edges. The seed cut spreads the seeds evenly, and the code
+only where code has seeds. Code that is no function's entry has none: a PE built
+with split functions keeps the split-off parts in one stretch of `.text` whose
+unwind records are chained and therefore not seeded (see `pdata_begins`), and on
+a 368 MB such image that stretch, 62% of the section, fell into one interval and
+was walked by one lane while fifteen waited. So an interval left holding more
+than twice its share (one `32 x N`th) of the executable bytes is cut again, into
+pieces of about one share, at addresses rather than at entries
+(`Intervals::split_oversized`); ownership asks no more of a bound than that it is
+an address. The shards are then unioned in address order: the
 seeds are pre-inserted exactly as the serial walk pre-inserts them, so a seeded
 entry keeps its name, and each shard's discovered records fold in behind them.
 
