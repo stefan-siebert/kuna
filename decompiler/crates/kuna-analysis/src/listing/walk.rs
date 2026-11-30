@@ -23,7 +23,9 @@ use kuna_decomp::architecture::Architecture;
 use kuna_sleigh::translate::Translate;
 
 use super::context::ContextPainter;
-use super::model::{DiscoveredFunction, FlowKind, FlowType, Insn, InsnLite, Mnemonic, Reference, RefKind};
+use super::model::{
+    DiscoveredFunction, FlowKind, FlowType, Insn, InsnLite, Mnemonic, Operands, Reference, RefKind,
+};
 use super::ListingDetail;
 use super::kuna_insnstore::InstructionStore;
 
@@ -56,6 +58,8 @@ pub(super) trait InsnSink {
     fn decoded(&self, vma: u64) -> bool;
     /// Intern text in this serial store or parallel decode lane.
     fn intern_mnemonic(&mut self, text: &str) -> Mnemonic;
+    /// Intern operand text the same way.
+    fn intern_operands(&mut self, text: &str) -> Operands;
     /// File the decoded record.
     fn record(&mut self, insn: InsnLite);
 }
@@ -75,6 +79,10 @@ impl InsnSink for InstructionStore {
 
     fn intern_mnemonic(&mut self, text: &str) -> Mnemonic {
         InstructionStore::intern_mnemonic(self, text)
+    }
+
+    fn intern_operands(&mut self, text: &str) -> Operands {
+        InstructionStore::intern_operands(self, text)
     }
 
     fn record(&mut self, insn: InsnLite) {
@@ -327,13 +335,14 @@ where
     };
     let is_stack_callback_push = mnemonic.eq_ignore_ascii_case("PUSH");
 
+    let operands = insns.intern_operands(&decoded.operands);
     insns.record(InsnLite {
         addr: vma,
         len: decoded.len,
         flow: c.flow,
         flows: c.flows.clone().into(),
         mnemonic,
-        operands: decoded.operands,
+        operands,
     });
 
     if is_stack_callback_push {
@@ -813,6 +822,10 @@ impl InsnSink for LastRecord<'_> {
 
     fn intern_mnemonic(&mut self, text: &str) -> Mnemonic {
         self.store.intern_mnemonic(text)
+    }
+
+    fn intern_operands(&mut self, text: &str) -> Operands {
+        self.store.intern_operands(text)
     }
 
     fn record(&mut self, insn: InsnLite) {

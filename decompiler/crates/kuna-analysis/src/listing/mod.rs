@@ -93,7 +93,8 @@ use object::Object;
 use crate::loadimage_object::ObjectLoadImage;
 
 pub use model::{
-    CodeUnit, DiscoveredFunction, FlowKind, FlowType, Insn, Mnemonic, RawOp, RefKind, Reference, Targets,
+    CodeUnit, DiscoveredFunction, FlowKind, FlowType, Insn, Mnemonic, Operands, RawOp, RefKind, Reference,
+    Targets,
 };
 
 /// What a Listing build captures beyond the instruction partition.
@@ -982,7 +983,7 @@ mod tests {
             flow: FlowType { has_fallthrough: true, ..Default::default() },
             flows: Default::default(),
             mnemonic: "".into(),
-            operands: String::new(),
+            operands: Default::default(),
             pcode: None,
         }
     }

@@ -71,7 +71,7 @@ fn a_return_behind_a_landing_pad_is_a_bare_return() {
         },
         flows: Default::default(),
         mnemonic: String::new().into(),
-        operands: String::new(),
+        operands: Default::default(),
         pcode: None,
     };
     let bytes = [0xf3, 0x0f, 0x1e, 0xfa, 0xc3, 0xc3, 0xf3, 0x0f, 0x1e, 0xfa, 0x31, 0xc0, 0xc3];

@@ -301,7 +301,7 @@ mod tests {
             },
             flows: flows.into(),
             mnemonic: String::new().into(),
-            operands: String::new(),
+            operands: Default::default(),
             pcode: None,
         }
     }

@@ -53,7 +53,9 @@ use kuna_sleigh::translate::Translate;
 use super::context::ContextPainter;
 use super::decode::decode_one;
 use super::kuna_insnstore::InstructionStore;
-use super::model::{DiscoveredFunction, Insn, InsnLite, Mnemonic, MnemonicPool, Reference};
+use super::model::{
+    DiscoveredFunction, Insn, InsnLite, Mnemonic, MnemonicPool, OperandPool, Operands, Reference,
+};
 use super::walk::{
     self, CallbackEvidence, CallbackSink, InsnSink, RefCollector, StepCtx, Successors, WalkPolicy,
     WalkState,
@@ -544,6 +546,7 @@ struct LaneInsns {
     seen: SeenBits,
     out: Vec<InsnLite>,
     mnemonics: MnemonicPool,
+    operands: OperandPool,
 }
 
 /// The least a full record list grows by, in records.
@@ -555,6 +558,9 @@ impl InsnSink for LaneInsns {
     }
     fn intern_mnemonic(&mut self, text: &str) -> Mnemonic {
         self.mnemonics.intern(text)
+    }
+    fn intern_operands(&mut self, text: &str) -> Operands {
+        self.operands.intern(text)
     }
     fn record(&mut self, insn: InsnLite) {
         self.seen.insert(insn.addr);
@@ -1604,7 +1610,7 @@ mod tests {
             flow: crate::listing::FlowType { has_fallthrough: true, ..Default::default() },
             flows: Default::default(),
             mnemonic: String::new().into(),
-            operands: String::new(),
+            operands: Default::default(),
         }
     }
 

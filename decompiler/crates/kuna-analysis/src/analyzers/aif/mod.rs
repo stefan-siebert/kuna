@@ -1864,7 +1864,7 @@ mod tests {
             flow: crate::listing::FlowType { has_fallthrough: true, ..Default::default() },
             flows: Default::default(),
             mnemonic: mnemonic.to_string().into(),
-            operands: String::new(),
+            operands: Default::default(),
             pcode: None,
         };
         let textless =

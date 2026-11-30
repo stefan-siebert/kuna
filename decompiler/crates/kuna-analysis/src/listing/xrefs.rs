@@ -2041,7 +2041,7 @@ fn partition_listing(
                 flow: super::FlowType::default(),
                 flows: Default::default(),
                 mnemonic: String::new().into(),
-                operands: String::new(),
+                operands: Default::default(),
                 pcode: None,
             },
         );

@@ -121,6 +121,124 @@ impl MnemonicPool {
     }
 }
 
+/// An instruction's operand text, shared like its [`Mnemonic`]: records decoded
+/// on one lane that spell their operands alike hold one allocation between
+/// them. Reads as the `str` it stands for; empty when no assembly was captured.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct Operands(Mnemonic);
+
+impl Operands {
+    /// The operand text, or the empty string when assembly was not captured.
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl Deref for Operands {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        self.as_str()
+    }
+}
+
+impl AsRef<str> for Operands {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl fmt::Display for Operands {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl fmt::Debug for Operands {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+impl From<&str> for Operands {
+    fn from(text: &str) -> Self {
+        Self(Mnemonic::from(text))
+    }
+}
+
+impl From<String> for Operands {
+    fn from(text: String) -> Self {
+        Self(Mnemonic::from(text))
+    }
+}
+
+impl PartialEq<&str> for Operands {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<str> for Operands {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<String> for Operands {
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl PartialEq<Operands> for String {
+    fn eq(&self, other: &Operands) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+/// One operand dictionary per serial walk or parallel decode lane.
+#[derive(Clone, Default)]
+pub(super) struct OperandPool {
+    values: MnemonicPool,
+}
+
+impl OperandPool {
+    pub(super) fn intern(&mut self, text: &str) -> Operands {
+        Operands(self.values.intern(text))
+    }
+}
+
+// The text fields are two words each; the record's size rests on it.
+const _: () = assert!(std::mem::size_of::<Operands>() == 16);
+
+#[cfg(test)]
+mod operands_tests {
+    use super::{OperandPool, Operands};
+
+    #[test]
+    fn a_lane_shares_equal_operand_text_and_it_outlives_the_pool() {
+        let (first, second, other) = {
+            let mut pool = OperandPool::default();
+            (pool.intern("EDI,0x2"), pool.intern("EDI,0x2"), pool.intern("EAX,EAX"))
+        };
+        assert_eq!(first, second);
+        assert!(std::ptr::eq(first.as_str(), second.as_str()), "one allocation for one spelling");
+        assert_ne!(first, other);
+        assert_eq!(first, "EDI,0x2");
+        assert_eq!(first.to_string(), "EDI,0x2");
+        assert_eq!(format!("{first:?}"), format!("{:?}", "EDI,0x2"));
+    }
+
+    #[test]
+    fn empty_operands_hold_nothing_and_owned_text_converts() {
+        let mut pool = OperandPool::default();
+        assert_eq!(pool.intern(""), Operands::default());
+        assert!(Operands::default().is_empty());
+        assert_eq!(Operands::from(String::from("r0,r0")), Operands::from("r0,r0"));
+        assert_eq!(String::from("r0,r0"), Operands::from("r0,r0"));
+    }
+}
+
 /// An instruction's static control targets, held without a heap block in the
 /// two cases that are nearly all of them: no target, and one.
 ///
@@ -319,7 +437,7 @@ pub struct Insn {
     /// reads it to recognise a `call error(status,…)` argument as a constant
     /// (edi/rdi = a nonzero literal ⇒ `error` never returns). Empty when the
     /// disassembly emit produced no operands.
-    pub operands: String,
+    pub operands: Operands,
     /// Lazy: only `skipNOPS` / `isUsedForCalculation` need the raw ops, so the
     /// common case keeps this `None` (design §2.1 / §8).
     ///
@@ -351,7 +469,7 @@ pub struct InsnLite {
     /// The decoded mnemonic (empty when the walk captured no assembly).
     pub mnemonic: Mnemonic,
     /// The decoded operand body (empty when the walk captured no assembly).
-    pub operands: String,
+    pub operands: Operands,
 }
 
 impl Insn {
@@ -403,7 +521,7 @@ mod fall_through_tests {
             flow: FlowType { has_fallthrough, ..Default::default() },
             flows: Default::default(),
             mnemonic: "".into(),
-            operands: String::new(),
+            operands: Default::default(),
         }
     }
 

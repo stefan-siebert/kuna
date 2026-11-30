@@ -68,7 +68,7 @@ fn padding_fixture(size: usize, count: usize) -> (Sleigh, Rc<AddrSpace>, Listing
                 flow: c.flow,
                 flows: c.flows.into(),
                 mnemonic: decoded.mnemonic.into(),
-                operands: decoded.operands,
+                operands: decoded.operands.into(),
                 pcode: None,
             });
         }
@@ -201,7 +201,7 @@ fn hidden_fixture(kind: &str) -> (Sleigh, Rc<AddrSpace>, Listing) {
                 flow: c.flow,
                 flows: c.flows.into(),
                 mnemonic: d.mnemonic.into(),
-                operands: d.operands,
+                operands: d.operands.into(),
                 pcode: None,
             }
         })

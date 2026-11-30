@@ -80,7 +80,7 @@ mod tests {
             },
             flows: Default::default(),
             mnemonic: mnemonic.into(),
-            operands: String::new(),
+            operands: Default::default(),
             pcode: None,
         }
     }

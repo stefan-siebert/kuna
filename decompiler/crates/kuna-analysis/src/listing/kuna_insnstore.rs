@@ -11,7 +11,7 @@ use std::ops::RangeBounds;
 use std::rc::Rc;
 
 use super::kuna_insnindex::InstructionIndex;
-use super::model::{Insn, Mnemonic, MnemonicPool};
+use super::model::{Insn, Mnemonic, MnemonicPool, OperandPool, Operands};
 
 const CHUNK_ROWS: usize = 1024;
 
@@ -20,6 +20,7 @@ pub(super) struct InstructionStore {
     index: InstructionIndex,
     chunks: Vec<Rc<InstructionChunk>>,
     mnemonics: MnemonicPool,
+    operands: OperandPool,
 }
 
 /// A bounded block of instruction records, shared between store snapshots.
@@ -38,6 +39,10 @@ impl Clone for InstructionChunk {
 impl InstructionStore {
     pub(super) fn intern_mnemonic(&mut self, text: &str) -> Mnemonic {
         self.mnemonics.intern(text)
+    }
+
+    pub(super) fn intern_operands(&mut self, text: &str) -> Operands {
+        self.operands.intern(text)
     }
 
     pub fn insert(&mut self, address: u64, insn: Insn) -> Option<Insn> {
@@ -133,7 +138,7 @@ mod tests {
             },
             flows: vec![addr.wrapping_add(17)].into(),
             mnemonic: format!("op_{addr}").into(),
-            operands: format!("target_{addr}"),
+            operands: format!("target_{addr}").into(),
             pcode: Some(Box::new(vec![RawOp {
                 opcode: OpCode::CPUI_RETURN,
                 in0: None,
@@ -238,7 +243,7 @@ mod tests {
         {
             let row = next.get_mut(&((CHUNK_ROWS - 1) as u64)).unwrap();
             row.flows.push(9000);
-            row.operands.push_str("_changed");
+            row.operands = format!("{}_changed", row.operands).into();
             row.pcode.as_mut().unwrap().push(RawOp {
                 opcode: OpCode::CPUI_COPY,
                 in0: None,
@@ -273,7 +278,7 @@ mod tests {
         {
             let row = prior.get_mut(&((CHUNK_ROWS * 2) as u64)).unwrap();
             row.flows.push(8000);
-            row.operands.push_str("_prior");
+            row.operands = format!("{}_prior", row.operands).into();
             row.pcode.as_mut().unwrap().pop();
         }
         assert!(Rc::ptr_eq(&prior.chunks[1], &next.chunks[1]));
@@ -311,11 +316,11 @@ mod tests {
         // Replacement in the clone detaches an untouched shared chunk, returns
         // its old row, and cannot alter the prior snapshot.
         let mut replacement = insn(CHUNK_ROWS as u64);
-        replacement.operands = "replacement".to_owned();
+        replacement.operands = "replacement".into();
         let mut removed = next.insert(CHUNK_ROWS as u64, replacement).unwrap();
         same(&removed, &insn(CHUNK_ROWS as u64));
         removed.flows.push(7000);
-        removed.operands.push_str("_removed");
+        removed.operands = format!("{}_removed", removed.operands).into();
         assert!(!Rc::ptr_eq(&prior.chunks[1], &next.chunks[1]));
         assert_eq!(
             prior.get(&(CHUNK_ROWS as u64)).unwrap().operands,

@@ -66,7 +66,7 @@ fn partition(listing: &Listing) -> Partition {
                 i.flow,
                 i.flows.to_vec(),
                 i.mnemonic.to_string(),
-                i.operands.clone(),
+                i.operands.to_string(),
             )
         })
         .collect();
