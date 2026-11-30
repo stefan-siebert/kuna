@@ -21,9 +21,9 @@ pub(super) fn independently_called(
             continue;
         }
         let (fall, flows, is_call) = if let Some(insn) = prefixes.get(&at) {
-            (insn.fall_through, &insn.flows, insn.is_call)
+            (insn.fall_through, insn.flows.as_slice(), insn.is_call)
         } else if let Some(insn) = corpus.instruction_at(at) {
-            (insn.fall_through(), &insn.flows, insn.flow.is_call)
+            (insn.fall_through(), insn.flows.as_slice(), insn.flow.is_call)
         } else {
             continue;
         };

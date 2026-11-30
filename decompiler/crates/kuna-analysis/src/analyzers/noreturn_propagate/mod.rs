@@ -809,7 +809,7 @@ mod tests {
             addr,
             len: 2,
             flow,
-            flows,
+            flows: flows.into(),
             mnemonic: "".into(),
             operands: String::new(),
             pcode: None,
@@ -893,7 +893,7 @@ mod tests {
             addr: 0,
             len: 1,
             flow,
-            flows: vec![],
+            flows: Default::default(),
             mnemonic: mnemonic.into(),
             operands: operands.into(),
             pcode: None,
@@ -944,7 +944,7 @@ mod tests {
         previous_function.addr = 0x80;
         let mut call = insn("CALL", "0x500", true, false);
         call.addr = 0x100;
-        call.flows = vec![0x500];
+        call.flows = vec![0x500].into();
         let next_function = mk_insn(
             0x200,
             None,
@@ -983,7 +983,7 @@ mod tests {
         definition.len = 5;
         let mut call = insn("CALL", "0x500", true, false);
         call.addr = 0x110;
-        call.flows = vec![0x500];
+        call.flows = vec![0x500].into();
         let listing = Listing::from_insns_for_test(vec![definition, call.clone()], true);
         let body = ListingInstructionBody::new(&listing, 0x100, None);
         let recog = ErrorRecognizer {
@@ -1008,7 +1008,7 @@ mod tests {
         clobber.len = 0xb;
         let mut call = insn("CALL", "0x500", true, false);
         call.addr = 0x110;
-        call.flows = vec![0x500];
+        call.flows = vec![0x500].into();
         let listing = Listing::from_insns_for_test(vec![definition, clobber, call.clone()], true);
         let body = ListingInstructionBody::new(&listing, 0x100, None);
         assert!(
@@ -1044,7 +1044,7 @@ mod tests {
             addr,
             len: fall_through.map_or(1, |next| (next - addr) as u32),
             flow,
-            flows,
+            flows: flows.into(),
             mnemonic: "".into(),
             operands: String::new(),
             pcode: None,

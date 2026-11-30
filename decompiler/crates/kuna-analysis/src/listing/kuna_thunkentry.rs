@@ -299,7 +299,7 @@ mod tests {
                 has_fallthrough: falls,
                 ..Default::default()
             },
-            flows: flows.to_vec(),
+            flows: flows.into(),
             mnemonic: String::new().into(),
             operands: String::new(),
             pcode: None,

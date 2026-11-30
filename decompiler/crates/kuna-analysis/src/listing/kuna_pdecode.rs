@@ -1602,7 +1602,7 @@ mod tests {
             addr,
             len,
             flow: crate::listing::FlowType { has_fallthrough: true, ..Default::default() },
-            flows: Vec::new(),
+            flows: Default::default(),
             mnemonic: String::new().into(),
             operands: String::new(),
         }

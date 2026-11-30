@@ -69,7 +69,7 @@ fn a_return_behind_a_landing_pad_is_a_bare_return() {
             has_fallthrough: kind == FlowKind::Fallthrough,
             ..Default::default()
         },
-        flows: Vec::new(),
+        flows: Default::default(),
         mnemonic: String::new().into(),
         operands: String::new(),
         pcode: None,

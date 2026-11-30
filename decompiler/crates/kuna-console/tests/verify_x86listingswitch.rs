@@ -126,7 +126,7 @@ type References = Vec<(u64, Vec<(u64, u64, RefKind)>)>;
 fn instructions(listing: &Listing) -> Instructions {
     listing
         .instructions()
-        .map(|(&a, i)| (a, i.len, i.fall_through(), i.flow, i.flows.clone()))
+        .map(|(&a, i)| (a, i.len, i.fall_through(), i.flow, i.flows.to_vec()))
         .collect()
 }
 

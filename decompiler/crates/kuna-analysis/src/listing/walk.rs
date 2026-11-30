@@ -331,7 +331,7 @@ where
         addr: vma,
         len: decoded.len,
         flow: c.flow,
-        flows: c.flows.clone(),
+        flows: c.flows.clone().into(),
         mnemonic,
         operands: decoded.operands,
     });

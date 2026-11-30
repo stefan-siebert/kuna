@@ -90,7 +90,7 @@ mod tests {
             addr,
             len,
             flow: crate::listing::FlowType { has_fallthrough: true, ..Default::default() },
-            flows: vec![],
+            flows: Default::default(),
             mnemonic: String::new().into(),
             operands: String::new(),
             pcode: None,

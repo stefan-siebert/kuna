@@ -44,7 +44,7 @@ fn plain(addr: u64, mnemonic: &str, operands: &str) -> Insn {
         addr,
         len: 4,
         flow: FlowType { kind: FlowKind::Fallthrough, has_fallthrough: true, ..Default::default() },
-        flows: Vec::new(),
+        flows: Default::default(),
         mnemonic: mnemonic.into(),
         operands: operands.into(),
         pcode: None,
@@ -69,7 +69,7 @@ fn ret(addr: u64) -> Insn {
 fn call(addr: u64, callee: u64) -> Insn {
     let mut i = plain(addr, "bl", &format!("0x{callee:x}"));
     i.flow = FlowType { kind: FlowKind::Call, is_call: true, has_fallthrough: true, ..Default::default() };
-    i.flows = vec![callee];
+    i.flows = vec![callee].into();
     i
 }
 
@@ -102,7 +102,7 @@ fn svc(addr: u64) -> Insn {
 fn branch(addr: u64, target: u64) -> Insn {
     let mut i = plain(addr, "b", &format!("0x{target:x}"));
     i.flow = FlowType { kind: FlowKind::UnconditionalBranch, is_jump: true, ..Default::default() };
-    i.flows = vec![target];
+    i.flows = vec![target].into();
     i
 }
 
@@ -115,7 +115,7 @@ fn cbranch(addr: u64, target: u64) -> Insn {
         has_fallthrough: true,
         ..Default::default()
     };
-    i.flows = vec![target];
+    i.flows = vec![target].into();
     i
 }
 

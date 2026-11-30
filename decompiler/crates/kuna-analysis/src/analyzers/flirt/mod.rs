@@ -399,7 +399,7 @@ fn site_match(
     if at >= end {
         return None;
     }
-    let mut targets: Vec<u64> = insn.flows.clone();
+    let mut targets: Vec<u64> = insn.flows.to_vec();
     targets.extend(image.field_targets(at, end));
     let names: Vec<&String> = targets.iter().filter_map(|t| known.get(t)).collect();
     let want = String::from_utf8_lossy(want);

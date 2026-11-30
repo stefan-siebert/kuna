@@ -78,7 +78,7 @@ mod tests {
                 has_fallthrough: true,
                 ..FlowType::default()
             },
-            flows: Vec::new(),
+            flows: Default::default(),
             mnemonic: mnemonic.into(),
             operands: String::new(),
             pcode: None,

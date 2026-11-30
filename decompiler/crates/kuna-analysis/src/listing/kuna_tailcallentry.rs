@@ -245,7 +245,7 @@ mod tests {
             addr: 0,
             len: 2,
             flow: Default::default(),
-            flows: Vec::new(),
+            flows: Default::default(),
             mnemonic: mnemonic.into(),
             operands: operands.into(),
             pcode: None,

@@ -2039,7 +2039,7 @@ fn partition_listing(
                 addr,
                 len,
                 flow: super::FlowType::default(),
-                flows: Vec::new(),
+                flows: Default::default(),
                 mnemonic: String::new().into(),
                 operands: String::new(),
                 pcode: None,

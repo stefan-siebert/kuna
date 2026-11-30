@@ -312,7 +312,7 @@ pub(crate) fn scan(
                 kind: insn.flow.kind,
                 is_call: insn.flow.is_call,
                 fall_through: insn.fall_through(),
-                flows: insn.flows.clone(),
+                flows: insn.flows.to_vec(),
                 continues: super::kuna_poolextents::falls_through_with(insn, &returns, true),
                 filler: filler(insn.mnemonic.as_str(), &insn.operands, wide),
                 cases,

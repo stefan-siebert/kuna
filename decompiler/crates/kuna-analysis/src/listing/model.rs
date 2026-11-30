@@ -121,6 +121,181 @@ impl MnemonicPool {
     }
 }
 
+/// An instruction's static control targets, held without a heap block in the
+/// two cases that are nearly all of them: no target, and one.
+///
+/// Reads as the `[u64]` it stands for (`iter`, `len`, `contains`, indexing);
+/// `push` and `clear` are the two ways the walk changes it. An instruction
+/// with several static targets keeps them in a boxed vector, in the order
+/// they were pushed.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Targets(TargetsRepr);
+
+#[derive(Clone, Default, PartialEq, Eq)]
+enum TargetsRepr {
+    #[default]
+    None,
+    One(u64),
+    // A thin pointer, so the whole value is two words.
+    #[allow(clippy::box_collection)]
+    Many(Box<Vec<u64>>),
+}
+
+impl Targets {
+    /// No target.
+    pub const fn new() -> Self {
+        Self(TargetsRepr::None)
+    }
+
+    /// The targets in the order they were recorded.
+    pub fn as_slice(&self) -> &[u64] {
+        match &self.0 {
+            TargetsRepr::None => &[],
+            TargetsRepr::One(target) => std::slice::from_ref(target),
+            TargetsRepr::Many(targets) => targets,
+        }
+    }
+
+    /// Append `target`.
+    pub fn push(&mut self, target: u64) {
+        match &mut self.0 {
+            TargetsRepr::None => self.0 = TargetsRepr::One(target),
+            TargetsRepr::One(first) => self.0 = TargetsRepr::Many(Box::new(vec![*first, target])),
+            TargetsRepr::Many(targets) => targets.push(target),
+        }
+    }
+
+    /// Forget every target.
+    pub fn clear(&mut self) {
+        self.0 = TargetsRepr::None;
+    }
+}
+
+impl Deref for Targets {
+    type Target = [u64];
+
+    fn deref(&self) -> &[u64] {
+        self.as_slice()
+    }
+}
+
+impl fmt::Debug for Targets {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_slice(), f)
+    }
+}
+
+impl From<Vec<u64>> for Targets {
+    fn from(targets: Vec<u64>) -> Self {
+        match targets.as_slice() {
+            [] => Self(TargetsRepr::None),
+            [target] => Self(TargetsRepr::One(*target)),
+            _ => Self(TargetsRepr::Many(Box::new(targets))),
+        }
+    }
+}
+
+impl From<&[u64]> for Targets {
+    fn from(targets: &[u64]) -> Self {
+        match targets {
+            [] => Self(TargetsRepr::None),
+            [target] => Self(TargetsRepr::One(*target)),
+            _ => Self(TargetsRepr::Many(Box::new(targets.to_vec()))),
+        }
+    }
+}
+
+impl<const N: usize> From<[u64; N]> for Targets {
+    fn from(targets: [u64; N]) -> Self {
+        Self::from(targets.as_slice())
+    }
+}
+
+impl FromIterator<u64> for Targets {
+    fn from_iter<I: IntoIterator<Item = u64>>(targets: I) -> Self {
+        let mut out = Self::new();
+        for target in targets {
+            out.push(target);
+        }
+        out
+    }
+}
+
+impl<'a> IntoIterator for &'a Targets {
+    type Item = &'a u64;
+    type IntoIter = std::slice::Iter<'a, u64>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().iter()
+    }
+}
+
+impl PartialEq<Vec<u64>> for Targets {
+    fn eq(&self, other: &Vec<u64>) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl PartialEq<Targets> for Vec<u64> {
+    fn eq(&self, other: &Targets) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl PartialEq<[u64]> for Targets {
+    fn eq(&self, other: &[u64]) -> bool {
+        self.as_slice() == other
+    }
+}
+
+impl<const N: usize> PartialEq<[u64; N]> for Targets {
+    fn eq(&self, other: &[u64; N]) -> bool {
+        self.as_slice() == other
+    }
+}
+
+// Two words, and plain data: the record's size and `InsnLite: Send` rest on it.
+const _: () = assert!(std::mem::size_of::<Targets>() == 16);
+
+#[cfg(test)]
+mod targets_tests {
+    use super::Targets;
+
+    #[test]
+    fn none_one_and_many_read_as_the_slice_they_stand_for() {
+        let mut targets = Targets::new();
+        assert!(targets.is_empty());
+        assert_eq!(targets.first(), None);
+
+        targets.push(0x1000);
+        assert_eq!(targets, [0x1000]);
+        assert_eq!(targets[0], 0x1000);
+        assert!(targets.contains(&0x1000));
+
+        targets.push(0x2000);
+        targets.push(0x1800);
+        assert_eq!(targets, [0x1000, 0x2000, 0x1800], "the order pushed is the order read");
+        assert_eq!(targets.iter().copied().max(), Some(0x2000));
+        assert_eq!(format!("{targets:?}"), format!("{:?}", vec![0x1000u64, 0x2000, 0x1800]));
+
+        targets.clear();
+        assert!(targets.is_empty());
+    }
+
+    #[test]
+    fn conversions_keep_the_shape_and_equal_values_compare_equal() {
+        assert_eq!(Targets::from(Vec::new()), Targets::new());
+        assert_eq!(Targets::from(vec![7]), [7]);
+        assert_eq!(Targets::from(vec![7, 9]), vec![7, 9]);
+        assert_eq!([3u64, 4].into_iter().collect::<Targets>(), Targets::from([3, 4]));
+        // One target pushed and one converted are the same value.
+        let mut pushed = Targets::new();
+        pushed.push(7);
+        assert_eq!(pushed, Targets::from(vec![7]));
+        assert_eq!(pushed.to_vec(), vec![7]);
+    }
+}
+
 /// One decoded machine instruction. Owned; produced by the walker.
 ///
 /// `len` is the fall-through byte length the SLEIGH decoder returned from
@@ -135,7 +310,7 @@ pub struct Insn {
     /// Flow class projected from the emitted p-code (NOT a separate API result).
     pub flow: FlowType,
     /// Static control targets (`getFlows`): branch/call destination VMAs.
-    pub flows: Vec<u64>,
+    pub flows: Targets,
     /// The decoded mnemonic (from a capturing `AssemblyEmit`).
     pub mnemonic: Mnemonic,
     /// The decoded operand body — the `body` half of `AssemblyEmit::dump`
@@ -172,7 +347,7 @@ pub struct InsnLite {
     /// Flow class projected from the emitted p-code.
     pub flow: FlowType,
     /// Static control targets (`getFlows`): branch/call destination VMAs.
-    pub flows: Vec<u64>,
+    pub flows: Targets,
     /// The decoded mnemonic (empty when the walk captured no assembly).
     pub mnemonic: Mnemonic,
     /// The decoded operand body (empty when the walk captured no assembly).
@@ -226,7 +401,7 @@ mod fall_through_tests {
             addr,
             len,
             flow: FlowType { has_fallthrough, ..Default::default() },
-            flows: Vec::new(),
+            flows: Default::default(),
             mnemonic: "".into(),
             operands: String::new(),
         }

@@ -131,7 +131,7 @@ mod tests {
                 has_fallthrough: true,
                 ..FlowType::default()
             },
-            flows: vec![addr.wrapping_add(17)],
+            flows: vec![addr.wrapping_add(17)].into(),
             mnemonic: format!("op_{addr}").into(),
             operands: format!("target_{addr}"),
             pcode: Some(Box::new(vec![RawOp {

@@ -1862,7 +1862,7 @@ mod tests {
             addr,
             len: 4,
             flow: crate::listing::FlowType { has_fallthrough: true, ..Default::default() },
-            flows: Vec::new(),
+            flows: Default::default(),
             mnemonic: mnemonic.to_string().into(),
             operands: String::new(),
             pcode: None,
