@@ -349,7 +349,7 @@ fn backward_block(listing: &Listing, call_site: u64) -> Vec<u64> {
         // Only a plain fall-through links the two: a conditional branch to the
         // next instruction, or a call, does not carry a register value forward
         // we may rely on (the call case is handled by the fold itself).
-        if insn.fall_through != Some(cur) {
+        if insn.fall_through() != Some(cur) {
             break;
         }
         chain.push(prev);
@@ -362,7 +362,7 @@ fn backward_block(listing: &Listing, call_site: u64) -> Vec<u64> {
 /// Does the instruction at `from` fall through into `to` (as opposed to
 /// branching there)?
 fn falls_into(listing: &Listing, from: u64, to: u64) -> bool {
-    listing.instruction_at(from).is_some_and(|i| i.fall_through == Some(to))
+    listing.instruction_at(from).is_some_and(|i| i.fall_through() == Some(to))
         && from + u64::from(listing.instruction_at(from).map_or(0, |i| i.len)) == to
 }
 

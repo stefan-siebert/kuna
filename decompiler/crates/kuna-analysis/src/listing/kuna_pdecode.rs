@@ -1371,7 +1371,7 @@ pub(super) fn compare(parallel: &WalkState, serial: &WalkState) -> usize {
         match (parallel.insns.get(&vma), serial.insns.get(&vma)) {
             (Some(a), Some(b)) => {
                 if a.len != b.len
-                    || a.fall_through != b.fall_through
+                    || a.fall_through() != b.fall_through()
                     || a.flow != b.flow
                     || a.flows != b.flows
                     || a.mnemonic != b.mnemonic
@@ -1601,8 +1601,7 @@ mod tests {
         InsnLite {
             addr,
             len,
-            fall_through: Some(addr + u64::from(len)),
-            flow: Default::default(),
+            flow: crate::listing::FlowType { has_fallthrough: true, ..Default::default() },
             flows: Vec::new(),
             mnemonic: String::new().into(),
             operands: String::new(),

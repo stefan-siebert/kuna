@@ -23,7 +23,7 @@ pub(crate) fn entered(listing: &Listing, roots: &BTreeSet<u64>) -> BTreeSet<u64>
             listing.instruction_before(root).is_some_and(|insn| {
                 insn.addr.saturating_add(u64::from(insn.len)) == root
                     && !insn.flow.is_call
-                    && (insn.fall_through == Some(root)
+                    && (insn.fall_through() == Some(root)
                         || (insn.flows.contains(&root) && insn.flow.kind != FlowKind::UnconditionalBranch))
                     && reached(listing, insn.addr)
             })
@@ -39,7 +39,7 @@ fn reached(listing: &Listing, mut at: u64) -> bool {
             return true;
         }
         let Some(prev) = listing.instruction_before(at).filter(|prev| {
-            prev.addr.saturating_add(u64::from(prev.len)) == at && prev.fall_through == Some(at)
+            prev.addr.saturating_add(u64::from(prev.len)) == at && prev.fall_through() == Some(at)
         }) else {
             return true;
         };
@@ -55,6 +55,6 @@ fn reached(listing: &Listing, mut at: u64) -> bool {
 fn branched_to(listing: &Listing, at: u64) -> bool {
     listing.refs_to(at).iter().any(|r| {
         r.kind == RefKind::Code
-            && listing.instruction_at(r.from).is_some_and(|insn| insn.fall_through != Some(at))
+            && listing.instruction_at(r.from).is_some_and(|insn| insn.fall_through() != Some(at))
     })
 }

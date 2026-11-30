@@ -228,7 +228,7 @@ impl<'a> X86Tables<'a> {
         let eligible = |insn: &super::model::Insn| {
             insn.flow.kind == FlowKind::ComputedJump
                 && insn.flows.is_empty()
-                && insn.fall_through.is_none()
+                && insn.fall_through().is_none()
         };
         if !state.insns.iter().any(|(_, insn)| eligible(insn)) {
             return Some(BTreeMap::new());
@@ -297,7 +297,7 @@ impl<'a> X86Tables<'a> {
             }
             let (&previous, pred) = state.insns.range(..at).next_back()?;
             if previous.checked_add(u64::from(pred.len)) != Some(at)
-                || pred.fall_through != Some(at)
+                || pred.fall_through() != Some(at)
             {
                 return None;
             }
@@ -385,7 +385,7 @@ fn incoming_edges(
 ) -> Option<BTreeMap<u64, BTreeSet<u64>>> {
     let mut incoming: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
     for (&at, insn) in state.insns.iter() {
-        for target in insn.flows.iter().copied().chain(insn.fall_through) {
+        for target in insn.flows.iter().copied().chain(insn.fall_through()) {
             if !incoming
                 .get(&target)
                 .is_some_and(|sources| sources.contains(&at))

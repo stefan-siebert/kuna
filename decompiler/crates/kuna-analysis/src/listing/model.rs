@@ -132,8 +132,6 @@ pub struct Insn {
     pub addr: u64,
     /// Bytes consumed incl. delay slots (the `one_instruction` return value).
     pub len: u32,
-    /// `None` iff `!flow.has_fallthrough` (a terminal instruction).
-    pub fall_through: Option<u64>,
     /// Flow class projected from the emitted p-code (NOT a separate API result).
     pub flow: FlowType,
     /// Static control targets (`getFlows`): branch/call destination VMAs.
@@ -171,8 +169,6 @@ pub struct InsnLite {
     pub addr: u64,
     /// Bytes consumed incl. delay slots (the `one_instruction` return value).
     pub len: u32,
-    /// `None` iff `!flow.has_fallthrough` (a terminal instruction).
-    pub fall_through: Option<u64>,
     /// Flow class projected from the emitted p-code.
     pub flow: FlowType,
     /// Static control targets (`getFlows`): branch/call destination VMAs.
@@ -183,12 +179,28 @@ pub struct InsnLite {
     pub operands: String,
 }
 
+impl Insn {
+    /// The VMA control reaches when this instruction does not transfer:
+    /// `addr + len` while `flow.has_fallthrough`, `None` for a terminal
+    /// instruction. Computed, not stored — `len` already folds in delay
+    /// slots, so the flag is the whole fact.
+    pub fn fall_through(&self) -> Option<u64> {
+        self.flow.has_fallthrough.then(|| self.addr.wrapping_add(u64::from(self.len)))
+    }
+}
+
+impl InsnLite {
+    /// See [`Insn::fall_through`].
+    pub fn fall_through(&self) -> Option<u64> {
+        self.flow.has_fallthrough.then(|| self.addr.wrapping_add(u64::from(self.len)))
+    }
+}
+
 impl From<InsnLite> for Insn {
     fn from(lite: InsnLite) -> Insn {
         Insn {
             addr: lite.addr,
             len: lite.len,
-            fall_through: lite.fall_through,
             flow: lite.flow,
             flows: lite.flows,
             mnemonic: lite.mnemonic,
@@ -204,6 +216,38 @@ const _: fn() = || {
     fn send<T: Send>() {}
     send::<InsnLite>();
 };
+
+#[cfg(test)]
+mod fall_through_tests {
+    use super::{FlowType, Insn, InsnLite};
+
+    fn lite(addr: u64, len: u32, has_fallthrough: bool) -> InsnLite {
+        InsnLite {
+            addr,
+            len,
+            flow: FlowType { has_fallthrough, ..Default::default() },
+            flows: Vec::new(),
+            mnemonic: "".into(),
+            operands: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_flag_and_the_length_are_the_fall_through() {
+        let falls = lite(0x1000, 5, true);
+        assert_eq!(falls.fall_through(), Some(0x1005));
+        assert_eq!(Insn::from(falls).fall_through(), Some(0x1005));
+
+        let stops = lite(0x1000, 5, false);
+        assert_eq!(stops.fall_through(), None);
+        assert_eq!(Insn::from(stops).fall_through(), None);
+    }
+
+    #[test]
+    fn the_last_instruction_of_the_address_space_wraps_as_the_walk_does() {
+        assert_eq!(lite(u64::MAX - 1, 2, true).fall_through(), Some(0));
+    }
+}
 
 #[cfg(test)]
 mod mnemonic_tests {

@@ -96,7 +96,7 @@ pub(crate) fn falls_through(insn: &Insn, returns: &BTreeSet<u64>) -> bool {
 
 /// [`falls_through`]; `lenient` also continues past an indirect call.
 pub(crate) fn falls_through_with(insn: &Insn, returns: &BTreeSet<u64>, lenient: bool) -> bool {
-    if insn.fall_through.is_none() {
+    if insn.fall_through().is_none() {
         return false;
     }
     if !suspect(insn) || (lenient && insn.flow.is_call && insn.flow.is_computed) {
@@ -194,7 +194,7 @@ pub(crate) fn returning_entries_with(listing: &Listing, lenient: bool) -> BTreeS
         } else {
             branch_edges.extend(insn.flows.iter().filter_map(|t| index.get(t)).map(|&s| (s, p)));
         }
-        if let Some(&s) = insn.fall_through.as_ref().and_then(|f| index.get(f)) {
+        if let Some(&s) = insn.fall_through().as_ref().and_then(|f| index.get(f)) {
             fall_edges.push((s, p));
         }
     }
@@ -247,7 +247,7 @@ pub(crate) fn returning_entries_with(listing: &Listing, lenient: bool) -> BTreeS
         if let Some(f) = entry_at[s] {
             if !f.has_no_return && !past_table(f) && returns.insert(f.entry) {
                 for &c in call_sites.get(&f.entry).map(Vec::as_slice).unwrap_or(&[]) {
-                    if let Some(&b) = insns[c].fall_through.as_ref().and_then(|f| index.get(f)) {
+                    if let Some(&b) = insns[c].fall_through().as_ref().and_then(|f| index.get(f)) {
                         let from = reaches[b];
                         mark(&mut reaches, &mut work, c, from);
                     }
@@ -323,7 +323,7 @@ pub(crate) fn trusted_instructions(listing: &Listing, returns: &BTreeSet<u64>) -
         trusted.labels.extend(insn.flows.iter().copied());
         work.extend(insn.flows.iter().copied());
         if falls_through(insn, returns) {
-            work.extend(insn.fall_through);
+            work.extend(insn.fall_through());
         }
     }
     trusted

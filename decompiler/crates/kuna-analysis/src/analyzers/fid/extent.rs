@@ -89,8 +89,7 @@ mod tests {
         Insn {
             addr,
             len,
-            fall_through: Some(addr + len as u64),
-            flow: Default::default(),
+            flow: crate::listing::FlowType { has_fallthrough: true, ..Default::default() },
             flows: vec![],
             mnemonic: String::new().into(),
             operands: String::new(),

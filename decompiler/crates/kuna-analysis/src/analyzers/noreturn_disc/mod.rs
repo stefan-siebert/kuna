@@ -130,7 +130,7 @@ fn call_site_has_no_fallthrough(listing: &Listing, call_vma: u64, callee: u64) -
         // The call site is not a decoded instruction; no evidence we can read.
         return false;
     };
-    let Some(fall) = insn.fall_through else {
+    let Some(fall) = insn.fall_through() else {
         // A call with no fall-through at all (a lowered tail jump) is evidence.
         return true;
     };

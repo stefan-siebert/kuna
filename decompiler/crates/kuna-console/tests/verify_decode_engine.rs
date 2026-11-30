@@ -128,7 +128,7 @@ fn agree_everywhere(name: &str) -> usize {
         assert_eq!(got.len, want.len, "{name}: {vma:#x} length");
         let c = classify(&got.ops, vma, got.len);
         assert_eq!(
-            c.fall_through, want.fall_through,
+            c.fall_through, want.fall_through(),
             "{name}: {vma:#x} fall-through"
         );
         assert_eq!(c.flow, want.flow, "{name}: {vma:#x} flow class");

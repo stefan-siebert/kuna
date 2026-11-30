@@ -62,7 +62,7 @@ fn partition(listing: &Listing) -> Partition {
             (
                 a,
                 i.len,
-                i.fall_through,
+                i.fall_through(),
                 i.flow,
                 i.flows.clone(),
                 i.mnemonic.to_string(),

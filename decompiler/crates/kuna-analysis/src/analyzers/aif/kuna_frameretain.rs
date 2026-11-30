@@ -131,13 +131,13 @@ fn contradicted(listing: &Listing, entry: u64) -> bool {
     if !listing.is_instruction_start(entry) {
         return true;
     }
-    if listing.instruction_before(entry).is_some_and(|insn| insn.fall_through == Some(entry)) {
+    if listing.instruction_before(entry).is_some_and(|insn| insn.fall_through() == Some(entry)) {
         return true;
     }
     listing.refs_to(entry).iter().any(|r| {
         r.kind == RefKind::Code
             && listing.instruction_at(r.from).is_some_and(|insn| {
-                insn.fall_through == Some(entry)
+                insn.fall_through() == Some(entry)
                     || insn.flow.kind == FlowKind::ComputedJump
                     || (insn.flows.contains(&entry) && insn.flow.kind != FlowKind::UnconditionalBranch)
             })
@@ -149,7 +149,7 @@ fn contradicted(listing: &Listing, entry: u64) -> bool {
 /// entry, so no function starts there; literal-pool words before a frame decode so.
 fn predicated(decoder: &mut GapDecoder, listing: &Listing, entry: u64) -> bool {
     if let Some(insn) = listing.instruction_at(entry) {
-        return !insn.flow.is_call && insn.fall_through.is_some_and(|next| insn.flows.contains(&next));
+        return !insn.flow.is_call && insn.fall_through().is_some_and(|next| insn.flows.contains(&next));
     }
     decoder.probe(entry).is_some_and(|insn| {
         !insn.is_call && insn.fall_through.is_some_and(|next| insn.flows.contains(&next))

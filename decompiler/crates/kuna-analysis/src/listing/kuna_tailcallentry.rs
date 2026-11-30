@@ -144,7 +144,7 @@ fn predecessors_are_branches(listing: &Listing, target: u64) -> bool {
     listing.refs_to(target).iter().all(|r| {
         r.kind == RefKind::Code
             && listing.instruction_at(r.from).is_some_and(|i| {
-                i.fall_through != Some(target)
+                i.fall_through() != Some(target)
                     && (!i.flows.contains(&target)
                         || i.flow.kind == FlowKind::UnconditionalBranch)
             })
@@ -191,7 +191,7 @@ fn terminates(listing: &Listing, target: u64) -> bool {
         if !i.flow.is_call {
             work.extend(i.flows.iter().copied());
         }
-        work.extend(i.fall_through);
+        work.extend(i.fall_through());
     }
     false
 }
@@ -244,7 +244,6 @@ mod tests {
         Insn {
             addr: 0,
             len: 2,
-            fall_through: None,
             flow: Default::default(),
             flows: Vec::new(),
             mnemonic: mnemonic.into(),

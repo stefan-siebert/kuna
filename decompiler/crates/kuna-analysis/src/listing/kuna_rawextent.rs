@@ -204,7 +204,7 @@ impl Walk<'_> {
                 is_conditional: insn.flow.is_conditional,
                 unresolved_jump: insn.flow.is_computed && insn.flow.is_jump && insn.flows.is_empty(),
                 flows: Cow::Borrowed(&insn.flows),
-                fall_through: insn.fall_through,
+                fall_through: insn.fall_through(),
             });
         }
         let decoded = decode_one(self.translate, vma, self.code_space, false, false).ok()?;

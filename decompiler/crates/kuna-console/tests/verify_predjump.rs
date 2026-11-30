@@ -103,7 +103,7 @@ fn the_listing_keeps_a_predicated_computed_jump_skip_as_a_flow() {
     for at in PREDICATED_JUMPS {
         let insn = listing.instruction_at(at).unwrap_or_else(|| panic!("{at:#x} decoded"));
         let skip = at + u64::from(insn.len);
-        assert_eq!((insn.flows.to_vec(), insn.fall_through), (vec![skip], None), "{at:#x}");
+        assert_eq!((insn.flows.to_vec(), insn.fall_through()), (vec![skip], None), "{at:#x}");
     }
 }
 

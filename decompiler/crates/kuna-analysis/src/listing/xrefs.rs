@@ -1974,9 +1974,11 @@ fn gap_entries(
 /// Reuse recorded successors and calls to assess independent frame support.
 fn render_frame_flow(listing: &mut super::Listing, state: &State) {
     if let Some(flow) = &state.flow {
-        for &(at, len, falls) in &flow.insns {
+        // The partition row was recorded with this same length, so the flag
+        // is the successor `at + len`.
+        for &(at, _, falls) in &flow.insns {
             if falls {
-                listing.insns.get_mut(&at).unwrap().fall_through = Some(at.wrapping_add(u64::from(len)));
+                listing.insns.get_mut(&at).unwrap().flow.has_fallthrough = true;
             }
         }
         for &(from, to) in &flow.jumps {
@@ -2036,7 +2038,6 @@ fn partition_listing(
             super::Insn {
                 addr,
                 len,
-                fall_through: None,
                 flow: super::FlowType::default(),
                 flows: Vec::new(),
                 mnemonic: String::new().into(),

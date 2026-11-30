@@ -20,7 +20,7 @@ fn reaches_next_call(listing: &Listing, source: u64) -> bool {
     let Some(source_insn) = listing.instruction_at(source) else {
         return false;
     };
-    let Some(mut next) = source_insn.fall_through else {
+    let Some(mut next) = source_insn.fall_through() else {
         return false;
     };
     for _ in 0..MAX_ARGUMENT_INSNS {
@@ -33,7 +33,7 @@ fn reaches_next_call(listing: &Listing, source: u64) -> bool {
         if insn.flow.is_jump || insn.flow.is_terminal {
             return false;
         }
-        let Some(fall) = insn.fall_through else {
+        let Some(fall) = insn.fall_through() else {
             return false;
         };
         if fall != insn.addr.wrapping_add(u64::from(insn.len)) {
@@ -68,7 +68,6 @@ mod tests {
         Insn {
             addr,
             len,
-            fall_through: Some(addr + u64::from(len)),
             flow: FlowType {
                 kind: if call {
                     FlowKind::ComputedCall

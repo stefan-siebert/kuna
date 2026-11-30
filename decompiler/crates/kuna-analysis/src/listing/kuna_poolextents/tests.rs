@@ -43,7 +43,6 @@ fn plain(addr: u64, mnemonic: &str, operands: &str) -> Insn {
     Insn {
         addr,
         len: 4,
-        fall_through: Some(addr + 4),
         flow: FlowType { kind: FlowKind::Fallthrough, has_fallthrough: true, ..Default::default() },
         flows: Vec::new(),
         mnemonic: mnemonic.into(),
@@ -63,7 +62,6 @@ fn load(addr: u64, word: u64) -> Insn {
 
 fn ret(addr: u64) -> Insn {
     let mut i = plain(addr, "bx", "lr");
-    i.fall_through = None;
     i.flow = FlowType { kind: FlowKind::Return, is_terminal: true, ..Default::default() };
     i
 }
@@ -103,7 +101,6 @@ fn svc(addr: u64) -> Insn {
 
 fn branch(addr: u64, target: u64) -> Insn {
     let mut i = plain(addr, "b", &format!("0x{target:x}"));
-    i.fall_through = None;
     i.flow = FlowType { kind: FlowKind::UnconditionalBranch, is_jump: true, ..Default::default() };
     i.flows = vec![target];
     i
@@ -125,7 +122,6 @@ fn cbranch(addr: u64, target: u64) -> Insn {
 /// A PLT stub: `ldr pc,[r12,#off]!`, a computed jump.
 fn plt(addr: u64) -> Insn {
     let mut i = plain(addr, "ldr", "pc,[r12,#0xe94]!");
-    i.fall_through = None;
     i.flow = FlowType { kind: FlowKind::ComputedJump, is_jump: true, is_computed: true, is_indirect: true, ..Default::default() };
     i
 }
@@ -298,7 +294,6 @@ fn switch_through(helper: &mut Image, entry: u64) -> Listing {
         .put(call_indirect(0x108))
         .put(plain(0x10c, "adds", "r0,r0,r5"))
         .put(plain(0x110, "pop", "{r4,r5,pc}"));
-    img.insns.get_mut(&0x110).unwrap().fall_through = None;
     img.insns.get_mut(&0x110).unwrap().flow = FlowType { kind: FlowKind::Return, is_terminal: true, ..Default::default() };
     img.listing()
 }
@@ -332,7 +327,6 @@ fn only_a_return_through_an_untouched_or_restored_lr_proves_a_return() {
     img.func(0x130).put(plain(0x130, "add", "lr,lr,#0x2")).put(plain(0x134, "ldr", "lr,[sp],#0x4")).put(ret(0x138));
     img.func(0x140).put(plain(0x140, "str", "lr,[sp,#-0x4]!")).put(plain(0x144, "mov", "r1,lr")).put(ret(0x148));
     img.func(0x150).put(plain(0x150, "add", "lr,r1")).put(plain(0x154, "pop", "{r4,pc}"));
-    img.insns.get_mut(&0x154).unwrap().fall_through = None;
     img.insns.get_mut(&0x154).unwrap().flow = FlowType { kind: FlowKind::Return, is_terminal: true, ..Default::default() };
     let mut sub = ret(0x160);
     sub.mnemonic = "subs".into();
@@ -391,10 +385,8 @@ fn a_word_that_is_trusted_code_or_a_label_is_never_a_pool_word() {
     let mut img = Image::new();
     let mut wide32 = plain(0x106, "mov.w", "r0,#1");
     wide32.len = 4;
-    wide32.fall_through = Some(0x10a);
     img.func(0x100).put(load(0x100, 0x108)).put(plain(0x104, "nop", "")).put(wide32).put(ret(0x10a));
     img.insns.get_mut(&0x104).unwrap().len = 2;
-    img.insns.get_mut(&0x104).unwrap().fall_through = Some(0x106);
     let l = img.listing();
     assert!(extents(&l).is_empty(), "coverage, not start, decides");
 }

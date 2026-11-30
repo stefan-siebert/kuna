@@ -63,7 +63,6 @@ fn a_return_behind_a_landing_pad_is_a_bare_return() {
     let insn = |addr: u64, len: u32, kind: FlowKind| Insn {
         addr,
         len,
-        fall_through: (kind == FlowKind::Fallthrough).then_some(addr + u64::from(len)),
         flow: FlowType {
             kind,
             is_terminal: kind == FlowKind::Return,

@@ -140,7 +140,7 @@ fn thunk_jumps(listing: &Listing, known: &BTreeSet<u64>) -> BTreeMap<u64, u64> {
 fn impure_targets(listing: &Listing, targets: &BTreeSet<u64>) -> BTreeSet<u64> {
     let mut impure = BTreeSet::new();
     for (_, insn) in listing.instructions() {
-        if let Some(fall) = insn.fall_through {
+        if let Some(fall) = insn.fall_through() {
             if targets.contains(&fall) {
                 impure.insert(fall);
             }
@@ -287,7 +287,6 @@ mod tests {
         Insn {
             addr,
             len,
-            fall_through: falls.then_some(addr + u64::from(len)),
             flow: FlowType {
                 kind,
                 is_call: kind == FlowKind::Call,

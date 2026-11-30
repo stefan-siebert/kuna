@@ -355,7 +355,7 @@ fn earliest_entry(listing: &Listing, entry: u64) -> u64 {
         let Some(prev) = listing.instruction_before(at) else {
             break;
         };
-        if prev.fall_through != Some(at) || prev.flow.is_jump || prev.flow.is_call {
+        if prev.fall_through() != Some(at) || prev.flow.is_jump || prev.flow.is_call {
             break;
         }
         at = prev.addr;

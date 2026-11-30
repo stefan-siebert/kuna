@@ -251,7 +251,7 @@ fn ah_at(
         }
         let mut into = listing
             .instructions_in_range(cur.saturating_sub(MAX_INSN_LEN), Some(cur))
-            .filter(|(_, insn)| insn.fall_through == Some(cur));
+            .filter(|(_, insn)| insn.fall_through() == Some(cur));
         let (&prev, insn) = into.next()?;
         if into.next().is_some() || insn.flow.is_call {
             return None;

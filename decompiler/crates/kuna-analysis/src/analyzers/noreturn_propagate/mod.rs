@@ -379,7 +379,7 @@ fn arg0_is_nonzero_const_before<B: InstructionBody + ?Sized>(
 ) -> bool {
     let mut vma = call_vma;
     while let Some((previous_vma, insn)) = body.instruction_before(vma) {
-        if require_contiguous && insn.fall_through != Some(vma) {
+        if require_contiguous && insn.fall_through() != Some(vma) {
             return false;
         }
         // A branch/return between here and the call breaks straight-line dominance.
@@ -649,7 +649,7 @@ fn reaches_only_noreturn_walk<B: InstructionBody + ?Sized>(
 
         if insn.flow.is_call {
             // A returning call: control continues at the fall-through.
-            match insn.fall_through {
+            match insn.fall_through() {
                 Some(ft) => match classify(ft) {
                     Succ::Follow(v) => todo.push(v),
                     Succ::NoReturn => hit_noreturn = true,
@@ -685,7 +685,7 @@ fn reaches_only_noreturn_walk<B: InstructionBody + ?Sized>(
                 }
                 // A conditional jump also falls through.
                 if insn.flow.has_fallthrough {
-                    if let Some(ft) = insn.fall_through {
+                    if let Some(ft) = insn.fall_through() {
                         match classify(ft) {
                             Succ::Follow(v) => todo.push(v),
                             Succ::NoReturn => hit_noreturn = true,
@@ -698,7 +698,7 @@ fn reaches_only_noreturn_walk<B: InstructionBody + ?Sized>(
         }
 
         // A straight-line instruction: follow its fall-through.
-        match insn.fall_through {
+        match insn.fall_through() {
             Some(ft) => match classify(ft) {
                 Succ::Follow(v) => todo.push(v),
                 Succ::NoReturn => hit_noreturn = true,
@@ -802,10 +802,12 @@ mod tests {
     //     fall-through (the GCC hot/cold-split regression) --------------------------
 
     fn mk_insn(addr: u64, ft: Option<u64>, flow: crate::listing::model::FlowType, flows: Vec<u64>) -> crate::listing::model::Insn {
+        // Every row of these fixtures is two bytes long, so the fall-through a
+        // test spells out is the one the flow flag and the length give.
+        assert_eq!(ft, flow.has_fallthrough.then_some(addr + 2));
         crate::listing::model::Insn {
             addr,
             len: 2,
-            fall_through: ft,
             flow,
             flows,
             mnemonic: "".into(),
@@ -886,10 +888,10 @@ mod tests {
         let mut flow = crate::listing::model::FlowType::default();
         flow.is_call = is_call;
         flow.is_jump = is_jump;
+        flow.has_fallthrough = true;
         Insn {
             addr: 0,
             len: 1,
-            fall_through: Some(1),
             flow,
             flows: vec![],
             mnemonic: mnemonic.into(),
@@ -978,7 +980,7 @@ mod tests {
     fn error_argument_scans_preserve_strict_and_reach_gap_rules() {
         let mut definition = insn("MOV", "EDI,0x2", false, false);
         definition.addr = 0x100;
-        definition.fall_through = Some(0x105);
+        definition.len = 5;
         let mut call = insn("CALL", "0x500", true, false);
         call.addr = 0x110;
         call.flows = vec![0x500];
@@ -1000,10 +1002,10 @@ mod tests {
 
         let mut definition = insn("MOV", "EDI,0x2", false, false);
         definition.addr = 0x100;
-        definition.fall_through = Some(0x105);
+        definition.len = 5;
         let mut clobber = insn("CALL", "0x600", true, false);
         clobber.addr = 0x105;
-        clobber.fall_through = Some(0x110);
+        clobber.len = 0xb;
         let mut call = insn("CALL", "0x500", true, false);
         call.addr = 0x110;
         call.flows = vec![0x500];
@@ -1037,10 +1039,10 @@ mod tests {
         flow.is_computed = is_computed;
         flow.is_indirect = is_indirect;
         flow.has_fallthrough = has_fallthrough;
+        assert_eq!(fall_through.is_some(), has_fallthrough);
         Insn {
             addr,
-            len: 1,
-            fall_through,
+            len: fall_through.map_or(1, |next| (next - addr) as u32),
             flow,
             flows,
             mnemonic: "".into(),

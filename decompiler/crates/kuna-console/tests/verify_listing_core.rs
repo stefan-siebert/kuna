@@ -109,7 +109,7 @@ fn listing_build_recovers_instructions_flow_and_functions() {
         cb.flows
     );
     assert_eq!(
-        cb.fall_through,
+        cb.fall_through(),
         Some(CBRANCH_FALL),
         "the `je` must fall through to {CBRANCH_FALL:#x}"
     );
@@ -125,7 +125,7 @@ fn listing_build_recovers_instructions_flow_and_functions() {
         ret.flow.kind
     );
     assert!(ret.flow.is_terminal, "the `ret` must be is_terminal");
-    assert_eq!(ret.fall_through, None, "the `ret` must have no fall-through");
+    assert_eq!(ret.fall_through(), None, "the `ret` must have no fall-through");
 
     // --- (d) a CALL site records a RefKind::Call edge + seeds a function. ------
     let call = listing
@@ -181,7 +181,7 @@ fn listing_build_recovers_instructions_flow_and_functions() {
         if let Some(i) = listing.instruction_at(vma) {
             eprintln!(
                 "  {:#x}: {:<8} kind={:?} flows={:#x?} fall={:#x?}",
-                vma, i.mnemonic, i.flow.kind, i.flows, i.fall_through
+                vma, i.mnemonic, i.flow.kind, i.flows, i.fall_through()
             );
         }
     }

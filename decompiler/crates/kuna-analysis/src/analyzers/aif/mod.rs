@@ -1861,8 +1861,7 @@ mod tests {
         let insn = |addr: u64, mnemonic: &str| Insn {
             addr,
             len: 4,
-            fall_through: Some(addr + 4),
-            flow: Default::default(),
+            flow: crate::listing::FlowType { has_fallthrough: true, ..Default::default() },
             flows: Vec::new(),
             mnemonic: mnemonic.to_string().into(),
             operands: String::new(),

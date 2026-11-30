@@ -303,7 +303,7 @@ pub(crate) fn scan(
             let mut cases = Vec::new();
             if dispatch(insn.flow.is_computed, insn.flow.is_jump, insn.flow.is_call) {
                 cases.extend(listing.refs_from(at).iter()
-                    .filter(|r| r.kind == RefKind::Code && Some(r.to) != insn.fall_through && !insn.flows.contains(&r.to))
+                    .filter(|r| r.kind == RefKind::Code && Some(r.to) != insn.fall_through() && !insn.flows.contains(&r.to))
                     .map(|r| r.to));
                 cases.extend(inline_table(at, insn.len));
             }
@@ -311,7 +311,7 @@ pub(crate) fn scan(
                 len: insn.len,
                 kind: insn.flow.kind,
                 is_call: insn.flow.is_call,
-                fall_through: insn.fall_through,
+                fall_through: insn.fall_through(),
                 flows: insn.flows.clone(),
                 continues: super::kuna_poolextents::falls_through_with(insn, &returns, true),
                 filler: filler(insn.mnemonic.as_str(), &insn.operands, wide),

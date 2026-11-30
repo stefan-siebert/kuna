@@ -239,7 +239,7 @@ impl WalkModes<'_> {
             if !insn.flow.is_call {
                 stack.extend(insn.flows.iter().copied());
             }
-            stack.extend(insn.fall_through);
+            stack.extend(insn.fall_through());
         }
         if returns {
             self.returns.insert(entry);

@@ -207,7 +207,7 @@ fn opens_hole(listing: &Listing, lo: u64) -> bool {
     if insn.addr.saturating_add(u64::from(insn.len)) <= prev {
         return true;
     }
-    insn.fall_through.is_none() && insn.flow.kind != FlowKind::ComputedJump
+    insn.fall_through().is_none() && insn.flow.kind != FlowKind::ComputedJump
 }
 
 /// Whether some speculative instruction ending exactly at `entry` is padding, a

@@ -15,7 +15,7 @@ use super::Listing;
 pub fn call_returns(listing: &Listing) -> Vec<(u64, u64)> {
     let mut out: Vec<(u64, u64)> = Vec::new();
     for from in listing.ref_source_iter() {
-        let Some(back) = listing.instruction_at(from).and_then(|i| i.fall_through) else { continue };
+        let Some(back) = listing.instruction_at(from).and_then(|i| i.fall_through()) else { continue };
         for r in listing.refs_from(from) {
             if r.kind == RefKind::Call {
                 out.push((r.to, back));

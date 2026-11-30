@@ -305,7 +305,7 @@ fn isolated(
         .filter(|insn| insn.addr >= lo)
         .map(|insn| (insn.addr, Claimed {
             end: insn.addr.wrapping_add(u64::from(insn.len)),
-            falls: insn.fall_through.is_some(),
+            falls: insn.fall_through().is_some(),
         }));
     let overlay = claimed.range(lo..target).next_back().map(|(&at, &c)| (at, c));
     let mut at = match decoded.into_iter().chain(overlay).max_by_key(|&(at, _)| at) {

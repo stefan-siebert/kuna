@@ -65,7 +65,6 @@ fn padding_fixture(size: usize, count: usize) -> (Sleigh, Rc<AddrSpace>, Listing
             insns.push(Insn {
                 addr,
                 len: decoded.len,
-                fall_through: c.fall_through,
                 flow: c.flow,
                 flows: c.flows,
                 mnemonic: decoded.mnemonic.into(),
@@ -199,7 +198,6 @@ fn hidden_fixture(kind: &str) -> (Sleigh, Rc<AddrSpace>, Listing) {
             Insn {
                 addr,
                 len: d.len,
-                fall_through: c.fall_through,
                 flow: c.flow,
                 flows: c.flows,
                 mnemonic: d.mnemonic.into(),

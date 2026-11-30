@@ -330,7 +330,6 @@ where
     insns.record(InsnLite {
         addr: vma,
         len: decoded.len,
-        fall_through: c.fall_through,
         flow: c.flow,
         flows: c.flows.clone(),
         mnemonic,
