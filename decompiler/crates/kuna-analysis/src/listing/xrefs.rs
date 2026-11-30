@@ -1978,7 +1978,7 @@ fn render_frame_flow(listing: &mut super::Listing, state: &State) {
         // is the successor `at + len`.
         for &(at, _, falls) in &flow.insns {
             if falls {
-                listing.insns.get_mut(&at).unwrap().flow.has_fallthrough = true;
+                listing.insns.get_mut(&at).unwrap().flow.update(|flow| flow.has_fallthrough = true);
             }
         }
         for &(from, to) in &flow.jumps {
@@ -1987,7 +1987,7 @@ fn render_frame_flow(listing: &mut super::Listing, state: &State) {
     }
     for call in state.refs.iter().filter(|r| r.kind == XrefKind::Call) {
         let insn = listing.insns.get_mut(&call.from).unwrap();
-        insn.flow.is_call = true;
+        insn.flow.update(|flow| flow.is_call = true);
         insn.flows.push(call.to);
     }
 }
@@ -2038,7 +2038,7 @@ fn partition_listing(
             super::Insn {
                 addr,
                 len,
-                flow: super::FlowType::default(),
+                flow: super::FlowType::default().into(),
                 flows: Default::default(),
                 mnemonic: String::new().into(),
                 operands: Default::default(),

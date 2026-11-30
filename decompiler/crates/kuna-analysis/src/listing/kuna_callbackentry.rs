@@ -77,7 +77,7 @@ mod tests {
                 is_call: call,
                 has_fallthrough: true,
                 ..FlowType::default()
-            },
+            }.into(),
             flows: Default::default(),
             mnemonic: mnemonic.into(),
             operands: Default::default(),

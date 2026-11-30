@@ -426,7 +426,7 @@ pub struct Insn {
     /// Bytes consumed incl. delay slots (the `one_instruction` return value).
     pub len: u32,
     /// Flow class projected from the emitted p-code (NOT a separate API result).
-    pub flow: FlowType,
+    pub flow: Flow,
     /// Static control targets (`getFlows`): branch/call destination VMAs.
     pub flows: Targets,
     /// The decoded mnemonic (from a capturing `AssemblyEmit`).
@@ -463,7 +463,7 @@ pub struct InsnLite {
     /// Bytes consumed incl. delay slots (the `one_instruction` return value).
     pub len: u32,
     /// Flow class projected from the emitted p-code.
-    pub flow: FlowType,
+    pub flow: Flow,
     /// Static control targets (`getFlows`): branch/call destination VMAs.
     pub flows: Targets,
     /// The decoded mnemonic (empty when the walk captured no assembly).
@@ -518,7 +518,7 @@ mod fall_through_tests {
         InsnLite {
             addr,
             len,
-            flow: FlowType { has_fallthrough, ..Default::default() },
+            flow: FlowType { has_fallthrough, ..Default::default() }.into(),
             flows: Default::default(),
             mnemonic: "".into(),
             operands: Default::default(),
@@ -644,6 +644,163 @@ pub enum FlowKind {
     Return,
     /// Decode produced no flow effect at all (rare; treated as fall-through).
     Unimplemented,
+}
+
+/// An instruction's [`FlowType`] as the record holds it: two bytes that name
+/// one of the shapes a `FlowType` can take, in place of its eight.
+///
+/// Reads as the `FlowType` it stands for (`insn.flow.is_call`,
+/// `insn.flow.kind`); `*insn.flow` is that value. It is replaced whole
+/// (`insn.flow = shape.into()`) or through [`Flow::update`].
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub struct Flow(u16);
+
+/// Every shape: one row per `(kind, the seven predicates)`.
+const FLOW_SHAPES: usize = FLOW_KINDS.len() << 7;
+
+const FLOW_KINDS: [FlowKind; 9] = [
+    FlowKind::Fallthrough,
+    FlowKind::UnconditionalBranch,
+    FlowKind::ConditionalBranch,
+    FlowKind::ComputedJump,
+    FlowKind::Call,
+    FlowKind::ComputedCall,
+    FlowKind::CallOther,
+    FlowKind::Return,
+    FlowKind::Unimplemented,
+];
+
+static FLOW_TABLE: [FlowType; FLOW_SHAPES] = {
+    let mut table = [FlowType {
+        kind: FlowKind::Fallthrough,
+        is_call: false,
+        is_jump: false,
+        is_terminal: false,
+        is_computed: false,
+        is_indirect: false,
+        is_conditional: false,
+        has_fallthrough: false,
+    }; FLOW_SHAPES];
+    let mut code = 0;
+    while code < FLOW_SHAPES {
+        table[code] = FlowType {
+            kind: FLOW_KINDS[code >> 7],
+            is_call: code & 1 != 0,
+            is_jump: code & 2 != 0,
+            is_terminal: code & 4 != 0,
+            is_computed: code & 8 != 0,
+            is_indirect: code & 16 != 0,
+            is_conditional: code & 32 != 0,
+            has_fallthrough: code & 64 != 0,
+        };
+        code += 1;
+    }
+    table
+};
+
+impl Flow {
+    /// Change the shape in place: `insn.flow.update(|flow| flow.is_call = true)`.
+    pub fn update(&mut self, change: impl FnOnce(&mut FlowType)) {
+        let mut shape = **self;
+        change(&mut shape);
+        *self = shape.into();
+    }
+}
+
+impl From<FlowType> for Flow {
+    fn from(shape: FlowType) -> Self {
+        let kind = match shape.kind {
+            FlowKind::Fallthrough => 0,
+            FlowKind::UnconditionalBranch => 1,
+            FlowKind::ConditionalBranch => 2,
+            FlowKind::ComputedJump => 3,
+            FlowKind::Call => 4,
+            FlowKind::ComputedCall => 5,
+            FlowKind::CallOther => 6,
+            FlowKind::Return => 7,
+            FlowKind::Unimplemented => 8,
+        };
+        Self(
+            kind << 7
+                | u16::from(shape.is_call)
+                | u16::from(shape.is_jump) << 1
+                | u16::from(shape.is_terminal) << 2
+                | u16::from(shape.is_computed) << 3
+                | u16::from(shape.is_indirect) << 4
+                | u16::from(shape.is_conditional) << 5
+                | u16::from(shape.has_fallthrough) << 6,
+        )
+    }
+}
+
+impl From<Flow> for FlowType {
+    fn from(flow: Flow) -> Self {
+        *flow
+    }
+}
+
+impl Deref for Flow {
+    type Target = FlowType;
+
+    fn deref(&self) -> &FlowType {
+        // Every `Flow` is made by `From<FlowType>`, whose codes are all rows.
+        &FLOW_TABLE[usize::from(self.0)]
+    }
+}
+
+impl fmt::Debug for Flow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&**self, f)
+    }
+}
+
+impl PartialEq<FlowType> for Flow {
+    fn eq(&self, other: &FlowType) -> bool {
+        **self == *other
+    }
+}
+
+impl PartialEq<Flow> for FlowType {
+    fn eq(&self, other: &Flow) -> bool {
+        *self == **other
+    }
+}
+
+#[cfg(test)]
+mod flow_tests {
+    use super::{Flow, FlowKind, FlowType, FLOW_KINDS, FLOW_SHAPES, FLOW_TABLE};
+
+    #[test]
+    fn every_shape_survives_the_two_bytes() {
+        for (code, shape) in FLOW_TABLE.iter().enumerate() {
+            let flow = Flow::from(*shape);
+            assert_eq!(usize::from(flow.0), code, "{shape:?}");
+            assert_eq!(*flow, *shape);
+            assert_eq!(flow, *shape);
+            assert_eq!(format!("{flow:?}"), format!("{shape:?}"));
+        }
+        assert_eq!(FLOW_SHAPES, FLOW_KINDS.len() * 128);
+        // A new `FlowKind` has to join `FLOW_KINDS`, or `From` would not compile
+        // and this would not hold.
+        assert_eq!(*Flow::default(), FlowType::default());
+    }
+
+    #[test]
+    fn a_shape_is_read_through_and_changed_in_place() {
+        let mut flow = Flow::from(FlowType {
+            kind: FlowKind::ConditionalBranch,
+            is_jump: true,
+            is_conditional: true,
+            has_fallthrough: true,
+            ..Default::default()
+        });
+        assert!(flow.is_jump && flow.has_fallthrough && !flow.is_call);
+        assert_eq!(flow.kind, FlowKind::ConditionalBranch);
+
+        flow.update(|shape| shape.is_call = true);
+        assert!(flow.is_call && flow.is_jump);
+        assert_eq!(std::mem::size_of::<Flow>(), 2);
+    }
 }
 
 /// Minimal captured p-code op (materialized only when [`Insn::pcode`] is set).

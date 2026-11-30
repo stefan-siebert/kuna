@@ -89,7 +89,7 @@ mod tests {
         Insn {
             addr,
             len,
-            flow: crate::listing::FlowType { has_fallthrough: true, ..Default::default() },
+            flow: crate::listing::FlowType { has_fallthrough: true, ..Default::default() }.into(),
             flows: Default::default(),
             mnemonic: String::new().into(),
             operands: Default::default(),

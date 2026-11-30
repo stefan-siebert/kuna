@@ -339,7 +339,7 @@ where
     insns.record(InsnLite {
         addr: vma,
         len: decoded.len,
-        flow: c.flow,
+        flow: c.flow.into(),
         flows: c.flows.clone().into(),
         mnemonic,
         operands,
@@ -829,7 +829,7 @@ impl InsnSink for LastRecord<'_> {
     }
 
     fn record(&mut self, insn: InsnLite) {
-        self.last = Some(Filed { len: insn.len, flow: insn.flow, target: insn.flows.first().copied() });
+        self.last = Some(Filed { len: insn.len, flow: *insn.flow, target: insn.flows.first().copied() });
         self.store.record(insn);
     }
 }

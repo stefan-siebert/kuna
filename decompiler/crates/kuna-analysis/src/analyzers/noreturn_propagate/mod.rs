@@ -808,7 +808,7 @@ mod tests {
         crate::listing::model::Insn {
             addr,
             len: 2,
-            flow,
+            flow: flow.into(),
             flows: flows.into(),
             mnemonic: "".into(),
             operands: Default::default(),
@@ -892,7 +892,7 @@ mod tests {
         Insn {
             addr: 0,
             len: 1,
-            flow,
+            flow: flow.into(),
             flows: Default::default(),
             mnemonic: mnemonic.into(),
             operands: operands.into(),
@@ -1043,7 +1043,7 @@ mod tests {
         Insn {
             addr,
             len: fall_through.map_or(1, |next| (next - addr) as u32),
-            flow,
+            flow: flow.into(),
             flows: flows.into(),
             mnemonic: "".into(),
             operands: Default::default(),

@@ -298,7 +298,7 @@ mod tests {
                 is_conditional: kind == FlowKind::ConditionalBranch,
                 has_fallthrough: falls,
                 ..Default::default()
-            },
+            }.into(),
             flows: flows.into(),
             mnemonic: String::new().into(),
             operands: Default::default(),

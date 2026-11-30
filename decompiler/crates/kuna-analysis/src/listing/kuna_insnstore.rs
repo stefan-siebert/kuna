@@ -135,7 +135,7 @@ mod tests {
             flow: FlowType {
                 has_fallthrough: true,
                 ..FlowType::default()
-            },
+            }.into(),
             flows: vec![addr.wrapping_add(17)].into(),
             mnemonic: format!("op_{addr}").into(),
             operands: format!("target_{addr}").into(),

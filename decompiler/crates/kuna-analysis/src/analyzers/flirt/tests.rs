@@ -68,7 +68,7 @@ fn a_return_behind_a_landing_pad_is_a_bare_return() {
             is_terminal: kind == FlowKind::Return,
             has_fallthrough: kind == FlowKind::Fallthrough,
             ..Default::default()
-        },
+        }.into(),
         flows: Default::default(),
         mnemonic: String::new().into(),
         operands: Default::default(),

@@ -93,7 +93,7 @@ use object::Object;
 use crate::loadimage_object::ObjectLoadImage;
 
 pub use model::{
-    CodeUnit, DiscoveredFunction, FlowKind, FlowType, Insn, Mnemonic, Operands, RawOp, RefKind, Reference,
+    CodeUnit, DiscoveredFunction, Flow, FlowKind, FlowType, Insn, Mnemonic, Operands, RawOp, RefKind, Reference,
     Targets,
 };
 
@@ -980,7 +980,7 @@ mod tests {
         Insn {
             addr,
             len: 1,
-            flow: FlowType { has_fallthrough: true, ..Default::default() },
+            flow: FlowType { has_fallthrough: true, ..Default::default() }.into(),
             flows: Default::default(),
             mnemonic: "".into(),
             operands: Default::default(),

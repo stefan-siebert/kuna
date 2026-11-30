@@ -43,7 +43,7 @@ fn plain(addr: u64, mnemonic: &str, operands: &str) -> Insn {
     Insn {
         addr,
         len: 4,
-        flow: FlowType { kind: FlowKind::Fallthrough, has_fallthrough: true, ..Default::default() },
+        flow: FlowType { kind: FlowKind::Fallthrough, has_fallthrough: true, ..Default::default() }.into(),
         flows: Default::default(),
         mnemonic: mnemonic.into(),
         operands: operands.into(),
@@ -62,13 +62,13 @@ fn load(addr: u64, word: u64) -> Insn {
 
 fn ret(addr: u64) -> Insn {
     let mut i = plain(addr, "bx", "lr");
-    i.flow = FlowType { kind: FlowKind::Return, is_terminal: true, ..Default::default() };
+    i.flow = FlowType { kind: FlowKind::Return, is_terminal: true, ..Default::default() }.into();
     i
 }
 
 fn call(addr: u64, callee: u64) -> Insn {
     let mut i = plain(addr, "bl", &format!("0x{callee:x}"));
-    i.flow = FlowType { kind: FlowKind::Call, is_call: true, has_fallthrough: true, ..Default::default() };
+    i.flow = FlowType { kind: FlowKind::Call, is_call: true, has_fallthrough: true, ..Default::default() }.into();
     i.flows = vec![callee].into();
     i
 }
@@ -76,7 +76,7 @@ fn call(addr: u64, callee: u64) -> Insn {
 fn cond_call(addr: u64, callee: u64) -> Insn {
     let mut i = call(addr, callee);
     i.mnemonic = "blne".into();
-    i.flow.is_conditional = true;
+    i.flow.update(|flow| flow.is_conditional = true);
     i
 }
 
@@ -89,19 +89,19 @@ fn call_indirect(addr: u64) -> Insn {
         is_indirect: true,
         has_fallthrough: true,
         ..Default::default()
-    };
+    }.into();
     i
 }
 
 fn svc(addr: u64) -> Insn {
     let mut i = plain(addr, "swi", "0x0");
-    i.flow = FlowType { kind: FlowKind::CallOther, has_fallthrough: true, ..Default::default() };
+    i.flow = FlowType { kind: FlowKind::CallOther, has_fallthrough: true, ..Default::default() }.into();
     i
 }
 
 fn branch(addr: u64, target: u64) -> Insn {
     let mut i = plain(addr, "b", &format!("0x{target:x}"));
-    i.flow = FlowType { kind: FlowKind::UnconditionalBranch, is_jump: true, ..Default::default() };
+    i.flow = FlowType { kind: FlowKind::UnconditionalBranch, is_jump: true, ..Default::default() }.into();
     i.flows = vec![target].into();
     i
 }
@@ -114,7 +114,7 @@ fn cbranch(addr: u64, target: u64) -> Insn {
         is_conditional: true,
         has_fallthrough: true,
         ..Default::default()
-    };
+    }.into();
     i.flows = vec![target].into();
     i
 }
@@ -122,7 +122,7 @@ fn cbranch(addr: u64, target: u64) -> Insn {
 /// A PLT stub: `ldr pc,[r12,#off]!`, a computed jump.
 fn plt(addr: u64) -> Insn {
     let mut i = plain(addr, "ldr", "pc,[r12,#0xe94]!");
-    i.flow = FlowType { kind: FlowKind::ComputedJump, is_jump: true, is_computed: true, is_indirect: true, ..Default::default() };
+    i.flow = FlowType { kind: FlowKind::ComputedJump, is_jump: true, is_computed: true, is_indirect: true, ..Default::default() }.into();
     i
 }
 
@@ -294,7 +294,7 @@ fn switch_through(helper: &mut Image, entry: u64) -> Listing {
         .put(call_indirect(0x108))
         .put(plain(0x10c, "adds", "r0,r0,r5"))
         .put(plain(0x110, "pop", "{r4,r5,pc}"));
-    img.insns.get_mut(&0x110).unwrap().flow = FlowType { kind: FlowKind::Return, is_terminal: true, ..Default::default() };
+    img.insns.get_mut(&0x110).unwrap().flow = FlowType { kind: FlowKind::Return, is_terminal: true, ..Default::default() }.into();
     img.listing()
 }
 
@@ -327,7 +327,7 @@ fn only_a_return_through_an_untouched_or_restored_lr_proves_a_return() {
     img.func(0x130).put(plain(0x130, "add", "lr,lr,#0x2")).put(plain(0x134, "ldr", "lr,[sp],#0x4")).put(ret(0x138));
     img.func(0x140).put(plain(0x140, "str", "lr,[sp,#-0x4]!")).put(plain(0x144, "mov", "r1,lr")).put(ret(0x148));
     img.func(0x150).put(plain(0x150, "add", "lr,r1")).put(plain(0x154, "pop", "{r4,pc}"));
-    img.insns.get_mut(&0x154).unwrap().flow = FlowType { kind: FlowKind::Return, is_terminal: true, ..Default::default() };
+    img.insns.get_mut(&0x154).unwrap().flow = FlowType { kind: FlowKind::Return, is_terminal: true, ..Default::default() }.into();
     let mut sub = ret(0x160);
     sub.mnemonic = "subs".into();
     sub.operands = "pc,lr,#0x4".into();
