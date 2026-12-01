@@ -203,7 +203,7 @@ fn referenced_words(
     let in_exec = |vma: u64| exec.iter().any(|&(lo, hi)| vma >= lo && vma < hi);
     let mut out: BTreeSet<u64> = BTreeSet::new();
 
-    for (&vma, insn) in listing.instructions() {
+    for (vma, insn) in listing.instructions() {
         let e = ends.entry(vma + insn.len as u64).or_insert(false);
         *e |= insn.flow.is_terminal;
         if let Some(t) = literal_target(vma, &insn.operands, mode) {

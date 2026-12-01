@@ -462,7 +462,7 @@ fn expanded_fingerprints_reuse_only_context_neutral_frame_instructions() {
         listing
             .instructions()
             .map(|(_, insn)| {
-                let mut insn = insn.clone();
+                let mut insn = insn.into_owned();
                 insn.mnemonic = "unrelated".into();
                 insn
             })

@@ -185,10 +185,10 @@ fn arm_thumb_seed_decodes_in_thumb_mode_in_listing() {
     //     the `*3` shift/add — recover at least one shift mnemonic (`lsl`).
     let body: Vec<_> = listing
         .instructions()
-        .filter(|(&a, _)| (COMPUTE_EVEN_ENTRY..COMPUTE_EVEN_ENTRY + 30).contains(&a))
+        .filter(|(a, _)| (COMPUTE_EVEN_ENTRY..COMPUTE_EVEN_ENTRY + 30).contains(&a))
         .collect();
     assert!(body.len() >= 3, "expected several Thumb instructions in `compute`, got {}", body.len());
-    for (&a, insn) in &body {
+    for (a, insn) in &body {
         assert!(
             insn.len == 2 || insn.len == 4,
             "every Thumb instruction is 2 or 4 bytes; insn at {a:#x} has len {}",
@@ -202,7 +202,7 @@ fn arm_thumb_seed_decodes_in_thumb_mode_in_listing() {
     assert!(
         has_shift,
         "the Thumb decode of `x*3+7` must include a shift (the `*3 = (x<<1)+x`); body = {:#x?}",
-        body.iter().map(|(a, i)| (**a, i.mnemonic.clone())).collect::<Vec<_>>()
+        body.iter().map(|(a, i)| (*a, i.mnemonic.clone())).collect::<Vec<_>>()
     );
 }
 
@@ -263,18 +263,18 @@ fn mips16_seed_decodes_in_mips16_mode_in_listing() {
     //     >4-byte length.
     let body: Vec<_> = listing
         .instructions()
-        .filter(|(&a, _)| (M16_SQUARE_ENTRY..M16_SQUARE_ENTRY + 8).contains(&a))
+        .filter(|(a, _)| (M16_SQUARE_ENTRY..M16_SQUARE_ENTRY + 8).contains(&a))
         .collect();
     assert!(
         body.iter().all(|(_, i)| i.len == 2 || i.len == 4),
         "MIPS16 ops are 2 bytes (4 with a folded delay slot); `m16_square`'s body = {:#x?}",
-        body.iter().map(|(a, i)| (**a, i.len, i.mnemonic.clone())).collect::<Vec<_>>()
+        body.iter().map(|(a, i)| (*a, i.len, i.mnemonic.clone())).collect::<Vec<_>>()
     );
     // The seed op is decisively a 2-byte MIPS16 `mult` (asserted above); the body
     // begins with a self-multiply (the `n*n`), a MIPS16-only shape.
     assert!(
         body.iter().any(|(_, i)| i.mnemonic.to_lowercase().contains("mult")),
         "the MIPS16 decode of `n*n+3` must include a `mult`; body = {:#x?}",
-        body.iter().map(|(a, i)| (**a, i.mnemonic.clone())).collect::<Vec<_>>()
+        body.iter().map(|(a, i)| (*a, i.mnemonic.clone())).collect::<Vec<_>>()
     );
 }

@@ -104,7 +104,7 @@ impl AddrTaken {
             .map(|&t| (t, Vec::new()))
             .collect();
         let mut dispatches = Vec::new();
-        for (&at, insn) in listing.instructions() {
+        for (at, insn) in listing.instructions() {
             let Some(bytes) = self.bytes(at, insn.len) else { continue };
             if is_indirect_jmp(bytes) {
                 dispatches.push(at);

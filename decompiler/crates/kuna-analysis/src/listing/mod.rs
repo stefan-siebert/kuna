@@ -80,6 +80,7 @@ pub mod xrefs;
 
 pub use kuna_pdecode::WalkPlan;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 use std::rc::Rc;
@@ -701,7 +702,11 @@ impl Listing {
     // ---- instruction model ----
 
     /// The instruction starting exactly at `vma`, if one was decoded.
-    pub fn instruction_at(&self, vma: u64) -> Option<&Insn> {
+    ///
+    /// The record itself, not a reference into the Listing: the store keeps a
+    /// compact row an instruction and builds the record on the way out (see
+    /// [`kuna_insnstore`]). It reads as an `&Insn` wherever one is wanted.
+    pub fn instruction_at(&self, vma: u64) -> Option<Cow<'_, Insn>> {
         self.insns.get(&vma)
     }
 
@@ -716,7 +721,7 @@ impl Listing {
     }
 
     /// Iterate the decoded instructions in address order.
-    pub fn instructions(&self) -> impl Iterator<Item = (&u64, &Insn)> {
+    pub fn instructions(&self) -> impl DoubleEndedIterator<Item = (u64, Cow<'_, Insn>)> {
         self.insns.iter()
     }
 
@@ -726,7 +731,7 @@ impl Listing {
         &self,
         start: u64,
         end: Option<u64>,
-    ) -> impl DoubleEndedIterator<Item = (&u64, &Insn)> {
+    ) -> impl DoubleEndedIterator<Item = (u64, Cow<'_, Insn>)> {
         let end = end.map(|end| end.max(start));
         self.insns.range((
             Bound::Included(start),
@@ -735,16 +740,13 @@ impl Listing {
     }
 
     /// The last decoded instruction that starts strictly before `vma`.
-    pub fn instruction_before(&self, vma: u64) -> Option<&Insn> {
+    pub fn instruction_before(&self, vma: u64) -> Option<Cow<'_, Insn>> {
         self.instruction_entry_before(vma).map(|(_, insn)| insn)
     }
 
     /// The address and instruction of the last decoded instruction strictly before `vma`.
-    pub(crate) fn instruction_entry_before(&self, vma: u64) -> Option<(u64, &Insn)> {
-        self.insns
-            .range(..vma)
-            .next_back()
-            .map(|(&address, insn)| (address, insn))
+    pub(crate) fn instruction_entry_before(&self, vma: u64) -> Option<(u64, Cow<'_, Insn>)> {
+        self.insns.range(..vma).next_back()
     }
 
     /// The VMA of the first decoded instruction that starts strictly after `vma`
@@ -753,7 +755,7 @@ impl Listing {
     /// executable image). Used by the AIF gap-walk to scope the "must-decode-here"
     /// interior of a gap (`aif`).
     pub fn next_instruction_start_after(&self, vma: u64) -> Option<u64> {
-        self.insns.range(vma.checked_add(1)?..).next().map(|(&a, _)| a)
+        self.insns.range(vma.checked_add(1)?..).next().map(|(a, _)| a)
     }
 
     /// The executable-range universe `[lo, hi)` the Listing covers (sorted,
@@ -809,7 +811,7 @@ impl Listing {
 
     /// The decoded instruction whose `[addr, addr+len)` byte span contains `vma`
     /// (its start *or* interior), if any (ordered interior lookup).
-    fn instruction_covering(&self, vma: u64) -> Option<&Insn> {
+    fn instruction_covering(&self, vma: u64) -> Option<Cow<'_, Insn>> {
         let (_, insn) = self.insns.range(..=vma).next_back()?;
         let end = insn.addr.wrapping_add(insn.len as u64);
         (vma >= insn.addr && vma < end).then_some(insn)
@@ -1009,7 +1011,7 @@ mod tests {
         let addrs = |start, end| {
             listing
                 .instructions_in_range(start, end)
-                .map(|(&addr, _)| addr)
+                .map(|(addr, _)| addr)
                 .collect::<Vec<_>>()
         };
 
@@ -1067,7 +1069,7 @@ mod tests {
                 assert!(resumed.function_at(0x100510).is_none());
                 let partition = |listing: &Listing| {
                     listing.instructions()
-                        .map(|(&at, insn)| (at, insn.len, insn.fall_through(), insn.flow, insn.flows.clone()))
+                        .map(|(at, insn)| (at, insn.len, insn.fall_through(), insn.flow, insn.flows.clone()))
                         .collect::<Vec<_>>()
                 };
                 assert_eq!(partition(&resumed), partition(&fresh));

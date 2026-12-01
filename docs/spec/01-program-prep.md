@@ -8975,11 +8975,21 @@ only the ARM inventories change: 37 entries fewer in all, 23 of them right after
 predicated call and the rest mid-body entries that sat in the functions those
 entries had cut short, with no symbol-table start lost.
 
-The instruction model stores records in 256-row chunks that are their own
-index: a chunk holds its records beside their keys, both in ascending key order,
-and a B-tree files every chunk under its first key
+The instruction model stores an instruction as a sixteen-byte row in 1,024-row
+chunks that are their own index: a chunk holds a column of keys, as offsets from
+its base address, and a row beside each, both in ascending key order, and a
+B-tree files every chunk under its first key
 (`decompiler/crates/kuna-analysis/src/listing/kuna_insnstore.rs (InstructionStore)`).
-There is no second structure of `(address, row number)` pairs. Exact lookups find
+There is no second structure of `(address, row number)` pairs. A row holds the
+flow shape and the length, the one static target as a signed distance from the
+key, and the numbers of the mnemonic and the operand text in the store's two
+tables of distinct spellings
+(`decompiler/crates/kuna-analysis/src/listing/kuna_insnstore.rs (InstructionStore::file)`).
+A record a row cannot state -- several static targets or one farther than 2 GiB,
+captured p-code, a length of 31 bytes or more, an address other than its key, a
+mnemonic past the 65,535th distinct one -- is kept whole in its chunk, and its
+row points at it; nothing is rounded or dropped to make a record fit. A chunk
+reaches 4 GiB from its base; a key farther on starts a chunk. Exact lookups find
 the chunk in the tree and binary-search its keys; range queries visit only
 intersecting chunks and slice the boundary chunks at their search positions. A
 record that arrives past the last chunk -- the order the parallel walk's merge
@@ -8987,11 +8997,17 @@ delivers -- fills chunks completely; one that arrives inside a full chunk splits
 it in two, and one inside a chunk with room moves the rows behind it. Growing the
 walk allocates bounded chunks without copying a whole-image buffer. Every record
 retains its flow targets, assembly and lazy p-code fields. Exact, range and
-interior queries still borrow the original record in address order. A record's
-key remains independent of its mutable instruction address. Replacing an address
-reuses its row. Rebuilds that preserve ARM frames copy the tree of chunk keys and
-share the immutable chunks. A shared chunk is copied only when a write reaches it
-through `get_mut`, replacement or an insertion
+interior queries hand out the record in address order -- built from its row, or
+borrowed when it is kept whole -- not a reference into the store, and a record is
+changed by filing the changed record again under its key
+(`decompiler/crates/kuna-analysis/src/listing/kuna_insnstore.rs (InstructionStore::update)`).
+A record's key remains independent of its instruction address. Replacing an
+address reuses its row. Text is shared: every record that spells its operands
+alike holds the one allocation of the table. Rebuilds that preserve ARM frames
+copy the tree of chunk keys and share the immutable chunks and the text tables. A
+shared chunk is copied only when a write reaches it through an update,
+replacement or an insertion, and the tables when a spelling arrives that they do
+not have
 (`decompiler/crates/kuna-analysis/src/listing/kuna_insnstore.rs
 (InstructionChunk::clone)`). The copy retains full chunk capacity and leaves the
 prior Listing independent. Serial and parallel walks use the same store. This

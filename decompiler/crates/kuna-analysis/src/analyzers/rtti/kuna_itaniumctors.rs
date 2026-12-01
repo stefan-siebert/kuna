@@ -334,7 +334,7 @@ fn candidate_functions(listing: &Listing, vptrs: impl Iterator<Item = u64>) -> V
         wanted.insert(v & !0xfff);
     }
     let mut out: Vec<u64> = Vec::new();
-    for (&addr, insn) in listing.instructions() {
+    for (addr, insn) in listing.instructions() {
         if hex_literals(&insn.operands).any(|x| wanted.contains(&x)) {
             if let Some(f) = listing.function_containing(addr) {
                 out.push(earliest_entry(listing, f.entry));

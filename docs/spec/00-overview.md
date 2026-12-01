@@ -62,12 +62,16 @@ knows about the outside world it reads from the knowledge plane (§0.4) that the
 first tier populated. The analysis tier, symmetrically, never touches the
 per-function IR.
 
-The Listing keeps instruction records in bounded 256-row chunks, each sorted by
-address beside its keys and filed under its first key; the chunks are their own
-index. Exact lookups binary-search one chunk's keys; range queries visit only
-intersecting chunks and trim their boundary rows. A record's key remains
-independent of its mutable instruction address, and cloned Listings retain
-independent records.
+The Listing keeps an instruction as a sixteen-byte row in bounded 1,024-row
+chunks, each sorted by address and filed under its first key; the chunks are
+their own index. A row states the key as an offset in its chunk, the flow shape
+and length, one static target as a distance, and the mnemonic and operand text
+as numbers in two tables of distinct spellings; a record a row cannot state is
+kept whole beside the rows. Exact lookups binary-search one chunk's keys; range
+queries visit only intersecting chunks and trim their boundary rows. A reader is
+handed the record, built from its row, not a reference into the Listing. A
+record's key remains independent of its instruction address, and cloned Listings
+retain independent records.
 
 (kuna) The hand-off is a three-step *stash → flags → gated commit* protocol, and
 the order is load-bearing:

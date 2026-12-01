@@ -111,7 +111,7 @@ impl FingerprintContexts {
             }));
             if matches!(rendered, Ok(Ok(n)) if n > 0 && n as u32 == len) {
                 let interned = listing.insns.intern_mnemonic(&mnemonic.0);
-                listing.insns.get_mut(&at).unwrap().mnemonic = interned;
+                assert!(listing.insns.update(&at, |insn| insn.mnemonic = interned));
             }
         }
     }

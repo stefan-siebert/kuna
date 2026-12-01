@@ -1050,7 +1050,7 @@ fn aif_candidates(
         // Multiple direct targets may decode overlapping instructions. A short
         // inner instruction cannot release bytes of an enclosing instruction,
         // even across a section boundary.
-        for (&at, insn) in listing.instructions() {
+        for (at, insn) in listing.instructions() {
             if insn.len > 0 {
                 claimed.insert(at, at.saturating_add(u64::from(insn.len - 1)));
             }

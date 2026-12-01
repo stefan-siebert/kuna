@@ -230,15 +230,15 @@ impl<'a> X86Tables<'a> {
                 && insn.flows.is_empty()
                 && insn.fall_through().is_none()
         };
-        if !state.insns.iter().any(|(_, insn)| eligible(insn)) {
+        if !state.insns.iter().any(|(_, insn)| eligible(&insn)) {
             return Some(BTreeMap::new());
         }
         let mut budget = ProofBudget(max_records);
         let incoming = incoming_edges(state, admitted, &mut budget)?;
         let mut out = BTreeMap::new();
         let mut capture = FullCapture::default();
-        for (&at, insn) in state.insns.iter() {
-            if !eligible(insn) {
+        for (at, insn) in state.insns.iter() {
+            if !eligible(&insn) {
                 continue;
             }
             budget.take(1)?;
@@ -295,7 +295,7 @@ impl<'a> X86Tables<'a> {
                     return self.read_bounded(dispatch, address, lo, hi, state, max_targets);
                 }
             }
-            let (&previous, pred) = state.insns.range(..at).next_back()?;
+            let (previous, pred) = state.insns.range(..at).next_back()?;
             if previous.checked_add(u64::from(pred.len)) != Some(at)
                 || pred.fall_through() != Some(at)
             {
@@ -356,7 +356,7 @@ impl<'a> X86Tables<'a> {
             if state
                 .insns
                 .range(target.saturating_sub(MAX_INSN_BYTES)..*target)
-                .any(|(&start, insn)| start.saturating_add(u64::from(insn.len)) > *target)
+                .any(|(start, insn)| start.saturating_add(u64::from(insn.len)) > *target)
             {
                 return None;
             }
@@ -384,7 +384,7 @@ fn incoming_edges(
     budget: &mut ProofBudget,
 ) -> Option<BTreeMap<u64, BTreeSet<u64>>> {
     let mut incoming: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
-    for (&at, insn) in state.insns.iter() {
+    for (at, insn) in state.insns.iter() {
         for target in insn.flows.iter().copied().chain(insn.fall_through()) {
             if !incoming
                 .get(&target)

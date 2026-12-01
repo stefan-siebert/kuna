@@ -126,7 +126,7 @@ type References = Vec<(u64, Vec<(u64, u64, RefKind)>)>;
 fn instructions(listing: &Listing) -> Instructions {
     listing
         .instructions()
-        .map(|(&a, i)| (a, i.len, i.fall_through(), *i.flow, i.flows.to_vec()))
+        .map(|(a, i)| (a, i.len, i.fall_through(), *i.flow, i.flows.to_vec()))
         .collect()
 }
 
@@ -182,7 +182,7 @@ fn assert_same_listing(actual: &Listing, expected: &Listing) {
     let assembly = |listing: &Listing| {
         listing
             .instructions()
-            .map(|(&a, i)| (a, i.mnemonic.to_string(), i.operands.clone()))
+            .map(|(a, i)| (a, i.mnemonic.to_string(), i.operands.clone()))
             .collect::<Vec<_>>()
     };
     assert_eq!(

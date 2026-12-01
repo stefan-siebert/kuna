@@ -181,7 +181,7 @@ pub(crate) fn returning_entries(listing: &Listing) -> BTreeSet<u64> {
 /// call (`bx r3`, a tail call through a register) as a return through the
 /// stack and continues past an indirect call (`blx r3` through a table).
 pub(crate) fn returning_entries_with(listing: &Listing, lenient: bool) -> BTreeSet<u64> {
-    let insns: Vec<&Insn> = listing.instructions().map(|(_, i)| i).collect();
+    let insns: Vec<std::borrow::Cow<'_, Insn>> = listing.instructions().map(|(_, i)| i).collect();
     let mut index: FxHashMap<u64, usize> = FxHashMap::default();
     index.reserve(insns.len());
     index.extend(insns.iter().enumerate().map(|(i, insn)| (insn.addr, i)));
@@ -217,7 +217,7 @@ pub(crate) fn returning_entries_with(listing: &Listing, lenient: bool) -> BTreeS
     let mark = |reaches: &mut Vec<u8>, work: &mut Vec<(usize, u8)>, p: usize, from: u8| {
         let mut to = from & STACK;
         if from & LR != 0 {
-            to |= match lr_use(insns[p]) {
+            to |= match lr_use(&insns[p]) {
                 LrUse::Keeps => LR,
                 LrUse::Restores => STACK,
                 LrUse::Computes => 0,
@@ -258,7 +258,7 @@ pub(crate) fn returning_entries_with(listing: &Listing, lenient: bool) -> BTreeS
             mark(&mut reaches, &mut work, p, flags);
         }
         for &p in fall_preds.of(s) {
-            if falls_through_with(insns[p], &returns, lenient) {
+            if falls_through_with(&insns[p], &returns, lenient) {
                 mark(&mut reaches, &mut work, p, flags);
             }
         }
@@ -322,7 +322,7 @@ pub(crate) fn trusted_instructions(listing: &Listing, returns: &BTreeSet<u64>) -
         }
         trusted.labels.extend(insn.flows.iter().copied());
         work.extend(insn.flows.iter().copied());
-        if falls_through(insn, returns) {
+        if falls_through(&insn, returns) {
             work.extend(insn.fall_through());
         }
     }
@@ -389,7 +389,7 @@ impl Loads {
     fn new(listing: &Listing, literal: &dyn Fn(u64, &str) -> Option<u64>, wide: &dyn Fn(&str) -> bool) -> Self {
         let mut all = Vec::new();
         let mut read = FxHashSet::default();
-        for (&at, insn) in listing.instructions() {
+        for (at, insn) in listing.instructions() {
             if !is_word_load(&insn.mnemonic) {
                 continue;
             }
@@ -434,7 +434,7 @@ fn pool_words(listing: &Listing, trusted: &Trusted, loads: &Loads) -> BTreeSet<u
         let Some(insn) = listing.instruction_at(at) else { continue };
         for k in 0..n {
             let w = t.wrapping_add(k * 4);
-            if w % 4 == 0 && in_exec(w) && !trusted.labels.contains(&w) && !covered(w) && loads.witnesses(insn, w) {
+            if w % 4 == 0 && in_exec(w) && !trusted.labels.contains(&w) && !covered(w) && loads.witnesses(&insn, w) {
                 words.insert(w);
             }
         }

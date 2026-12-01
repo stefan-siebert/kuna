@@ -203,7 +203,7 @@ impl Walk<'_> {
                 is_call: insn.flow.is_call,
                 is_conditional: insn.flow.is_conditional,
                 unresolved_jump: insn.flow.is_computed && insn.flow.is_jump && insn.flows.is_empty(),
-                flows: Cow::Borrowed(&insn.flows),
+                flows: Cow::Owned(insn.flows.to_vec()),
                 fall_through: insn.fall_through(),
             });
         }

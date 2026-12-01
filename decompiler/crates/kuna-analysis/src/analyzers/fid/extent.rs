@@ -32,6 +32,8 @@
 //!   (ascending) and collect them. kuna substitutes the `[entry, next)` clip for
 //!   `func.getBody()`.
 
+use std::borrow::{Borrow, Cow};
+
 use crate::listing::{Insn, Listing};
 
 /// Reconstruct the extent of the function entered at `entry`: the decoded
@@ -45,7 +47,7 @@ use crate::listing::{Insn, Listing};
 /// The hasher itself rejects extents below
 /// [`SHORT_HASH_CODE_UNIT_LENGTH`](crate::fid::hash::SHORT_HASH_CODE_UNIT_LENGTH);
 /// this generator returns whatever the clip contains (possibly empty).
-pub fn calculate_extent<'a>(listing: &'a Listing, entry: u64) -> Vec<&'a Insn> {
+pub fn calculate_extent(listing: &Listing, entry: u64) -> Vec<Cow<'_, Insn>> {
     // The exclusive upper bound: the next function entry strictly after `entry`
     // (`mod.rs::next_function_after`). `None` ⇒ the clip runs to the end of the
     // instruction map.
@@ -59,12 +61,14 @@ pub fn calculate_extent<'a>(listing: &'a Listing, entry: u64) -> Vec<&'a Insn> {
 /// Split out from [`calculate_extent`] so the clip rule is unit-testable without
 /// constructing a full [`Listing`] (which needs an `object::File` + the SLEIGH
 /// decoder). The production path supplies the Listing's range-bounded iterator.
-fn clip_extent<'a, I>(instructions: I, entry: u64, next: Option<u64>) -> Vec<&'a Insn>
+fn clip_extent<I, K, V>(instructions: I, entry: u64, next: Option<u64>) -> Vec<V>
 where
-    I: IntoIterator<Item = (&'a u64, &'a Insn)>,
+    I: IntoIterator<Item = (K, V)>,
+    K: Borrow<u64>,
 {
-    let mut extent: Vec<&Insn> = Vec::new();
-    for (&vma, insn) in instructions {
+    let mut extent: Vec<V> = Vec::new();
+    for (vma, insn) in instructions {
+        let vma = *vma.borrow();
         if vma < entry {
             // Before this function's entry — `getInstructions(body, true)` would
             // not include it (the body starts at `entry`).

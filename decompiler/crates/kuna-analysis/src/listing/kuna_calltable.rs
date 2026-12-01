@@ -75,7 +75,7 @@ pub fn scan(file: &object::File, listing: &Listing, arch: &Architecture, transla
     let Some(pool) = PoolImage::new(file) else { return out };
     let Some(code_space) = arch.manage().get_default_code_space().map(Rc::clone) else { return out };
     let data_space = arch.manage().get_default_data_space().map(Rc::clone);
-    let decoded: HashSet<u64> = listing.instructions().map(|(&a, _)| a).collect();
+    let decoded: HashSet<u64> = listing.instructions().map(|(a, _)| a).collect();
     let preserved = preserved_registers(arch);
     let named_set = std::cell::OnceCell::new();
     let named = |at: u64| named_set.get_or_init(|| pool.code_named(file)).contains(&at);
@@ -109,7 +109,7 @@ pub fn scan(file: &object::File, listing: &Listing, arch: &Architecture, transla
     let read_calls = pool.words().any(undecoded);
     let mut cap = FullCapture::default();
     let mut reads = Vec::new();
-    for (&vma, insn) in listing.instructions() {
+    for (vma, insn) in listing.instructions() {
         if !insn.flow.is_computed || !insn.flows.is_empty() || (insn.flow.is_call && !read_calls) {
             continue;
         }

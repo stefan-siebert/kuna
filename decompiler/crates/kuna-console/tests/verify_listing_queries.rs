@@ -325,7 +325,7 @@ fn a_partition_only_listing_walks_identically_and_files_no_references() {
     let partition = |l: &Listing| {
         let insns: Vec<(u64, u32, Option<u64>, FlowType, Vec<u64>)> = l
             .instructions()
-            .map(|(&a, i)| (a, i.len, i.fall_through(), *i.flow, i.flows.to_vec()))
+            .map(|(a, i)| (a, i.len, i.fall_through(), *i.flow, i.flows.to_vec()))
             .collect();
         let funcs: Vec<(u64, DiscoveredFunction)> =
             l.functions().map(|(&a, f)| (a, f.clone())).collect();

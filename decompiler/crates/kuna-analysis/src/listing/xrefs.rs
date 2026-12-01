@@ -1978,17 +1978,18 @@ fn render_frame_flow(listing: &mut super::Listing, state: &State) {
         // is the successor `at + len`.
         for &(at, _, falls) in &flow.insns {
             if falls {
-                listing.insns.get_mut(&at).unwrap().flow.update(|flow| flow.has_fallthrough = true);
+                assert!(listing.insns.update(&at, |insn| insn.flow.update(|flow| flow.has_fallthrough = true)));
             }
         }
         for &(from, to) in &flow.jumps {
-            listing.insns.get_mut(&from).unwrap().flows.push(to);
+            assert!(listing.insns.update(&from, |insn| insn.flows.push(to)));
         }
     }
     for call in state.refs.iter().filter(|r| r.kind == XrefKind::Call) {
-        let insn = listing.insns.get_mut(&call.from).unwrap();
-        insn.flow.update(|flow| flow.is_call = true);
-        insn.flows.push(call.to);
+        assert!(listing.insns.update(&call.from, |insn| {
+            insn.flow.update(|flow| flow.is_call = true);
+            insn.flows.push(call.to);
+        }));
     }
 }
 
@@ -2015,7 +2016,7 @@ fn render_fingerprints(
             let mnemonic = listing
                 .insns
                 .intern_mnemonic(text.split_whitespace().next().unwrap_or_default());
-            listing.insns.get_mut(&vma).unwrap().mnemonic = mnemonic;
+            assert!(listing.insns.update(&vma, |insn| insn.mnemonic = mnemonic));
             vma = vma.wrapping_add(u64::from(len));
         }
     }

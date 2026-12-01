@@ -161,7 +161,7 @@ fn code_after(
     target: u64,
     is_entry: &dyn Fn(u64) -> bool,
 ) -> Option<u64> {
-    let next = after(listing.instruction_at(thunk)?);
+    let next = after(&*listing.instruction_at(thunk)?);
     let clear = next == target
         || !listing.is_instruction_start(next)
         || is_entry(next)

@@ -92,7 +92,7 @@ fn exit_sites(
     };
     let mut entered: Option<BTreeSet<u64>> = None;
     let mut sites = Vec::new();
-    for (&vma, insn) in listing.instructions() {
+    for (vma, insn) in listing.instructions() {
         if !(insn.flow.is_call && insn.flow.is_computed) {
             continue;
         }
@@ -136,12 +136,12 @@ fn entered_addresses(
         return entered;
     };
     let (Some(lo), Some(hi)) = (
-        listing.instructions().next().map(|(&vma, _)| vma),
-        listing.instructions_in_range(0, None).next_back().map(|(&vma, _)| vma),
+        listing.instructions().next().map(|(vma, _)| vma),
+        listing.instructions_in_range(0, None).next_back().map(|(vma, _)| vma),
     ) else {
         return entered;
     };
-    for (&vma, insn) in listing.instructions() {
+    for (vma, insn) in listing.instructions() {
         if !insn.flow.is_computed || !insn.flows.is_empty() {
             continue;
         }
@@ -252,7 +252,7 @@ fn ah_at(
         let mut into = listing
             .instructions_in_range(cur.saturating_sub(MAX_INSN_LEN), Some(cur))
             .filter(|(_, insn)| insn.fall_through() == Some(cur));
-        let (&prev, insn) = into.next()?;
+        let (prev, insn) = into.next()?;
         if into.next().is_some() || insn.flow.is_call {
             return None;
         }

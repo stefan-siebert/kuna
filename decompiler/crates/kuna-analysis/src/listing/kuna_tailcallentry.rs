@@ -103,7 +103,7 @@ pub fn tail_call_entries(file: &object::File, listing: &Listing) -> Vec<u64> {
 fn branch_targets(listing: &Listing, entries: &[u64]) -> BTreeMap<u64, Vec<u64>> {
     let known: BTreeSet<u64> = entries.iter().copied().collect();
     let mut out: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
-    for (&vma, insn) in listing.instructions() {
+    for (vma, insn) in listing.instructions() {
         if insn.flow.kind != FlowKind::UnconditionalBranch {
             continue;
         }
@@ -129,7 +129,7 @@ fn probe(
     if srcs.iter().any(|&src| in_caller_region(entries, src, target)) {
         return Err(Guard::InCallerRegion);
     }
-    if listing.instruction_at(target).is_some_and(|i| restores_frame(i)) {
+    if listing.instruction_at(target).is_some_and(|i| restores_frame(&i)) {
         return Err(Guard::EpilogueStart);
     }
     if !terminates(listing, target) {

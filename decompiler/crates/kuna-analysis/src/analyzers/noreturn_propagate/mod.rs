@@ -169,11 +169,11 @@ fn collect_error_noreturn_callsites(
     for (&entry, _) in listing.functions() {
         let next = listing.next_function_after(entry).map(|f| f.entry);
         let body = ListingInstructionBody::new(listing, entry, next);
-        for (&vma, insn) in listing.instructions_in_range(entry, next) {
+        for (vma, insn) in listing.instructions_in_range(entry, next) {
             // `call_is_terminal_error` = is_call && target is error && arg0 nonzero const
             // (its name is "terminal" because such a call never returns; it is valid at
             // any body position, not only the last).
-            if error_recog.call_is_terminal_error(&body, vma, insn, false) {
+            if error_recog.call_is_terminal_error(&body, vma, &insn, false) {
                 sites.push(vma);
             }
         }
@@ -208,8 +208,8 @@ struct ErrorRecognizer {
 }
 
 trait InstructionBody {
-    fn instruction_at(&self, vma: u64) -> Option<&Insn>;
-    fn instruction_before(&self, vma: u64) -> Option<(u64, &Insn)>;
+    fn instruction_at(&self, vma: u64) -> Option<std::borrow::Cow<'_, Insn>>;
+    fn instruction_before(&self, vma: u64) -> Option<(u64, std::borrow::Cow<'_, Insn>)>;
 }
 
 struct ListingInstructionBody<'a> {
@@ -233,7 +233,7 @@ impl<'a> ListingInstructionBody<'a> {
 }
 
 impl<'a> InstructionBody for ListingInstructionBody<'a> {
-    fn instruction_at(&self, vma: u64) -> Option<&Insn> {
+    fn instruction_at(&self, vma: u64) -> Option<std::borrow::Cow<'_, Insn>> {
         if self.contains(vma) {
             self.listing.instruction_at(vma)
         } else {
@@ -241,7 +241,7 @@ impl<'a> InstructionBody for ListingInstructionBody<'a> {
         }
     }
 
-    fn instruction_before(&self, vma: u64) -> Option<(u64, &Insn)> {
+    fn instruction_before(&self, vma: u64) -> Option<(u64, std::borrow::Cow<'_, Insn>)> {
         if !self.contains(vma) {
             return None;
         }
@@ -252,14 +252,14 @@ impl<'a> InstructionBody for ListingInstructionBody<'a> {
 
 #[cfg(test)]
 impl<'a> InstructionBody for BTreeMap<u64, &'a Insn> {
-    fn instruction_at(&self, vma: u64) -> Option<&Insn> {
-        self.get(&vma).copied()
+    fn instruction_at(&self, vma: u64) -> Option<std::borrow::Cow<'_, Insn>> {
+        self.get(&vma).map(|insn| std::borrow::Cow::Borrowed(*insn))
     }
 
-    fn instruction_before(&self, vma: u64) -> Option<(u64, &Insn)> {
+    fn instruction_before(&self, vma: u64) -> Option<(u64, std::borrow::Cow<'_, Insn>)> {
         self.range(..vma)
             .next_back()
-            .map(|(&address, &insn)| (address, insn))
+            .map(|(&address, &insn)| (address, std::borrow::Cow::Borrowed(insn)))
     }
 }
 
@@ -386,7 +386,7 @@ fn arg0_is_nonzero_const_before<B: InstructionBody + ?Sized>(
         if insn.flow.is_jump || insn.flow.is_terminal {
             return false;
         }
-        if let Some(result) = arg0_scan_result(insn) {
+        if let Some(result) = arg0_scan_result(&insn) {
             return result;
         }
         vma = previous_vma;
@@ -479,7 +479,7 @@ fn function_is_no_return(
         .instructions_in_range(entry, next)
         .rev()
         .find(|(_, insn)| !is_padding_nop(insn))
-        .map(|(&vma, insn)| (vma, insn))
+        .map(|(vma, insn)| (vma, insn))
     else {
         return false;
     };
@@ -490,7 +490,7 @@ fn function_is_no_return(
     // returns, so the wrapper is no-return even though `error` itself is NOT on the
     // Known no-return list (it returns for error(0,…)). Value-conditional, checked
     // per call site by the recognizer (arg0 is a nonzero literal).
-    let last_is_terminal_error = error_recog.call_is_terminal_error(&body, last_vma, last, false);
+    let last_is_terminal_error = error_recog.call_is_terminal_error(&body, last_vma, &last, false);
     if !last_is_terminal_transfer && !last_is_terminal_error {
         return false;
     }
@@ -498,7 +498,7 @@ fn function_is_no_return(
     // Rules 2–4 over the reachable body (up to and including the last real
     // instruction; the padding tail past `last_vma` is unreachable, so it is not
     // scanned).
-    for (&vma, insn) in listing.instructions_in_range(entry, next) {
+    for (vma, insn) in listing.instructions_in_range(entry, next) {
         if vma > last_vma {
             break;
         }
@@ -626,7 +626,7 @@ fn reaches_only_noreturn_walk<B: InstructionBody + ?Sized>(
         // error(nonzero,…): use the same contiguous predecessor chain that the old
         // temporary straight-line window supplied to the argument back-scan.
         let transfers_to_error =
-            insn.flow.is_call && error_recog.call_is_terminal_error(body, vma, insn, true);
+            insn.flow.is_call && error_recog.call_is_terminal_error(body, vma, &insn, true);
         // A CONDITIONAL jump (`ja`/`jne`/… — a jump that also FALLS THROUGH) to a
         // no-return target ends only its TAKEN arm; the fall-through (the normal,
         // non-taken path) must still be walked. This is the GCC -O2 hot/cold-split

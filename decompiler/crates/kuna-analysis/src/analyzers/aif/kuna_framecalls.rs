@@ -20,9 +20,12 @@ pub(super) fn independently_called(
         if !seen.insert(at) {
             continue;
         }
+        // The corpus hands out the record, not a reference: it is held here
+        // for as long as its targets are read.
+        let listed = if prefixes.contains_key(&at) { None } else { corpus.instruction_at(at) };
         let (fall, flows, is_call) = if let Some(insn) = prefixes.get(&at) {
             (insn.fall_through, insn.flows.as_slice(), insn.is_call)
-        } else if let Some(insn) = corpus.instruction_at(at) {
+        } else if let Some(insn) = &listed {
             (insn.fall_through(), insn.flows.as_slice(), insn.flow.is_call)
         } else {
             continue;

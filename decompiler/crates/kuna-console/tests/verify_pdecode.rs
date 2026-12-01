@@ -58,7 +58,7 @@ type Partition = (
 fn partition(listing: &Listing) -> Partition {
     let insns = listing
         .instructions()
-        .map(|(&a, i)| {
+        .map(|(a, i)| {
             (
                 a,
                 i.len,

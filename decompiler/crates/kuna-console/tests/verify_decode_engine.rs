@@ -118,7 +118,7 @@ fn agree_everywhere(name: &str) -> usize {
 
     let mut compared = 0usize;
     let mut callback_sites = 0usize;
-    for (&vma, want) in listing.instructions() {
+    for (vma, want) in listing.instructions() {
         let got = decode_one(&engine, vma, &code_space, true, true).unwrap_or_else(|e| {
             panic!(
                 "{name}: {vma:#x} decoded on the parent but not here: {}",

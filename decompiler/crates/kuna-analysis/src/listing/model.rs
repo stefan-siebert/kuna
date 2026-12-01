@@ -41,6 +41,16 @@ impl Mnemonic {
             Self(Some(text))
         }
     }
+
+    /// The text as the allocation a dictionary holds, to share it.
+    pub(super) fn from_shared(text: Option<&Arc<str>>) -> Self {
+        text.map_or_else(Self::default, |text| Self::from_arc(Arc::clone(text)))
+    }
+
+    /// The allocation behind the text; `None` for the empty text.
+    pub(super) fn shared(&self) -> Option<&Arc<str>> {
+        self.0.as_ref()
+    }
 }
 
 impl Default for Mnemonic {
@@ -131,6 +141,16 @@ impl Operands {
     /// The operand text, or the empty string when assembly was not captured.
     pub fn as_str(&self) -> &str {
         self.0.as_str()
+    }
+
+    /// See [`Mnemonic::from_shared`].
+    pub(super) fn from_shared(text: Option<&Arc<str>>) -> Self {
+        Self(Mnemonic::from_shared(text))
+    }
+
+    /// See [`Mnemonic::shared`].
+    pub(super) fn shared(&self) -> Option<&Arc<str>> {
+        self.0.shared()
     }
 }
 
@@ -699,6 +719,17 @@ static FLOW_TABLE: [FlowType; FLOW_SHAPES] = {
 };
 
 impl Flow {
+    /// The shape's number: eleven bits, and what [`Flow::from_code`] takes.
+    pub(super) fn code(self) -> u16 {
+        self.0
+    }
+
+    /// The shape a [`Flow::code`] numbered.
+    pub(super) fn from_code(code: u16) -> Self {
+        debug_assert!(usize::from(code) < FLOW_SHAPES);
+        Self(code)
+    }
+
     /// Change the shape in place: `insn.flow.update(|flow| flow.is_call = true)`.
     pub fn update(&mut self, change: impl FnOnce(&mut FlowType)) {
         let mut shape = **self;

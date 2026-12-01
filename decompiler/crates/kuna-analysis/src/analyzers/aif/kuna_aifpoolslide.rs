@@ -73,7 +73,7 @@ impl<'a> LiteralWords<'a> {
     /// The words the decoded Listing loads.
     pub(super) fn from_listing(listing: &Listing, mode: DecodeMode<'a>) -> Self {
         let mut out = LiteralWords { mode, words: BTreeSet::new(), data_pointers: BTreeSet::new() };
-        for (&at, insn) in listing.instructions() {
+        for (at, insn) in listing.instructions() {
             out.note(listing, at, &insn.mnemonic, &insn.operands);
         }
         out

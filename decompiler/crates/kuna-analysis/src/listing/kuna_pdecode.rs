@@ -1371,8 +1371,8 @@ pub(super) fn compare(parallel: &WalkState, serial: &WalkState) -> usize {
         }
     };
 
-    let mut keys: BTreeSet<u64> = parallel.insns.keys().copied().collect();
-    keys.extend(serial.insns.keys().copied());
+    let mut keys: BTreeSet<u64> = parallel.insns.keys().collect();
+    keys.extend(serial.insns.keys());
     for vma in keys {
         match (parallel.insns.get(&vma), serial.insns.get(&vma)) {
             (Some(a), Some(b)) => {
