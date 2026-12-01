@@ -8975,19 +8975,23 @@ only the ARM inventories change: 37 entries fewer in all, 23 of them right after
 predicated call and the rest mid-body entries that sat in the functions those
 entries had cut short, with no symbol-table start lost.
 
-The instruction model stores records in 1,024-row chunks. Its private address
-index groups sorted `(address, row number)` pairs into 4 KiB pages, with a B-tree
-of populated page keys for ordered lookup
+The instruction model stores records in 256-row chunks that are their own
+index: a chunk holds its records beside their keys, both in ascending key order,
+and a B-tree files every chunk under its first key
 (`decompiler/crates/kuna-analysis/src/listing/kuna_insnstore.rs (InstructionStore)`).
-Exact lookups binary-search one page; range queries visit only intersecting pages
-and slice the boundary pages at their search positions. Growing the walk allocates
-bounded chunks without copying a whole-image buffer. Every record retains its
-flow targets, assembly and lazy p-code fields. Exact, range and interior queries
-still borrow the original record in address order. The index key remains
-independent of mutable instruction addresses. Replacing an address reuses its row.
-Rebuilds that preserve ARM frames copy the paged address index but share immutable
-record chunks. A shared chunk is copied only when a write reaches it through
-`get_mut` or replacement, or when the walk appends into a shared partial tail
+There is no second structure of `(address, row number)` pairs. Exact lookups find
+the chunk in the tree and binary-search its keys; range queries visit only
+intersecting chunks and slice the boundary chunks at their search positions. A
+record that arrives past the last chunk -- the order the parallel walk's merge
+delivers -- fills chunks completely; one that arrives inside a full chunk splits
+it in two, and one inside a chunk with room moves the rows behind it. Growing the
+walk allocates bounded chunks without copying a whole-image buffer. Every record
+retains its flow targets, assembly and lazy p-code fields. Exact, range and
+interior queries still borrow the original record in address order. A record's
+key remains independent of its mutable instruction address. Replacing an address
+reuses its row. Rebuilds that preserve ARM frames copy the tree of chunk keys and
+share the immutable chunks. A shared chunk is copied only when a write reaches it
+through `get_mut`, replacement or an insertion
 (`decompiler/crates/kuna-analysis/src/listing/kuna_insnstore.rs
 (InstructionChunk::clone)`). The copy retains full chunk capacity and leaves the
 prior Listing independent. Serial and parallel walks use the same store. This

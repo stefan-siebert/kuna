@@ -1,39 +1,86 @@
-//! Instruction records in bounded chunks, with an ordered page address index.
-//! Tree nodes hold page buckets rather than large instruction payloads; each
-//! bucket stores sorted addresses and row numbers. Chunks never relocate records
-//! or grow a second whole-image buffer during the walk.
+//! Instruction records in bounded chunks that are sorted by address and are
+//! their own index.
+//!
+//! A chunk holds up to [`CHUNK_ROWS`] records beside their keys, both in
+//! ascending key order; the chunks are kept in a tree by their first key, and
+//! every key of one chunk precedes the first key of the next. An exact lookup
+//! finds the chunk in the tree and the row by a binary search of the chunk's
+//! keys, so there is no second, whole-image index of `(address, row)` pairs.
+//!
+//! A record that arrives past the end of the last chunk -- the order the
+//! parallel walk's merge delivers them in -- fills chunks to the brim. One
+//! that arrives inside a full chunk splits it in two.
+//!
+//! The key a record was inserted under stays its key: a caller that changes
+//! `Insn::addr` through `get_mut` does not move the record.
 //!
 //! Store snapshots share immutable instruction chunks. A write to a shared
-//! chunk clones just that chunk; appending through a partial tail detaches that
-//! tail once, while untouched full chunks remain shared.
+//! chunk clones just that chunk; untouched chunks remain shared.
 
-use std::ops::RangeBounds;
+use std::collections::BTreeMap;
+use std::ops::{Bound, RangeBounds};
 use std::rc::Rc;
 
-use super::kuna_insnindex::InstructionIndex;
 use super::model::{Insn, Mnemonic, MnemonicPool, OperandPool, Operands};
 
-const CHUNK_ROWS: usize = 1024;
+/// A row that arrives inside a chunk moves half of it on average, so the
+/// chunk is kept small enough for that to be a few kilobytes.
+const CHUNK_ROWS: usize = 256;
 
 #[derive(Default, Clone)]
 pub(super) struct InstructionStore {
-    index: InstructionIndex,
-    chunks: Vec<Rc<InstructionChunk>>,
+    /// Every chunk under its first key. No chunk is empty.
+    chunks: BTreeMap<u64, Rc<InstructionChunk>>,
+    len: usize,
     mnemonics: MnemonicPool,
     operands: OperandPool,
 }
 
 /// A bounded block of instruction records, shared between store snapshots.
+/// `keys` is ascending and `rows[i]` is the record of `keys[i]`.
 struct InstructionChunk {
+    keys: Vec<u64>,
     rows: Vec<Insn>,
+}
+
+impl InstructionChunk {
+    fn empty() -> Self {
+        Self { keys: Vec::with_capacity(CHUNK_ROWS), rows: Vec::with_capacity(CHUNK_ROWS) }
+    }
+
+    fn of(address: u64, insn: Insn) -> Self {
+        let mut chunk = Self::empty();
+        chunk.keys.push(address);
+        chunk.rows.push(insn);
+        chunk
+    }
+
+    fn place(&mut self, at: usize, address: u64, insn: Insn) {
+        self.keys.insert(at, address);
+        self.rows.insert(at, insn);
+    }
 }
 
 impl Clone for InstructionChunk {
     fn clone(&self) -> Self {
-        let mut rows = Vec::with_capacity(CHUNK_ROWS);
-        rows.extend_from_slice(&self.rows);
-        Self { rows }
+        let mut chunk = Self::empty();
+        chunk.keys.extend_from_slice(&self.keys);
+        chunk.rows.extend_from_slice(&self.rows);
+        chunk
     }
+}
+
+/// Where a new key goes in the chunk whose first key is the greatest not
+/// above it.
+enum Place {
+    /// The key is there already, at this row.
+    Taken(usize),
+    /// The chunk has room; the key belongs at this row.
+    Within(usize),
+    /// The chunk is full and the key follows its last.
+    After,
+    /// The chunk is full and the key belongs at this row inside it.
+    Split(usize),
 }
 
 impl InstructionStore {
@@ -46,68 +93,162 @@ impl InstructionStore {
     }
 
     pub fn insert(&mut self, address: u64, insn: Insn) -> Option<Insn> {
-        let Self { index, chunks, .. } = self;
-        let mut pending = Some(insn);
-        let replaced = index.insert_with(address, || {
-            let slot = chunks
-                .last()
-                .map_or(0, |chunk| (chunks.len() - 1) * CHUNK_ROWS + chunk.rows.len());
-            if slot % CHUNK_ROWS == 0 {
-                chunks.push(Rc::new(InstructionChunk {
-                    rows: Vec::with_capacity(CHUNK_ROWS),
-                }));
-            }
-            Rc::make_mut(chunks.last_mut().unwrap())
-                .rows
-                .push(pending.take().unwrap());
-            slot
+        let home = self.chunks.range(..=address).next_back().map(|(&first, chunk)| {
+            let place = match chunk.keys.binary_search(&address) {
+                Ok(at) => Place::Taken(at),
+                Err(at) if chunk.keys.len() < CHUNK_ROWS => Place::Within(at),
+                Err(at) if at == chunk.keys.len() => Place::After,
+                Err(at) => Place::Split(at),
+            };
+            (first, place)
         });
-        replaced.map(|slot| {
-            std::mem::replace(
-                &mut Rc::make_mut(&mut chunks[slot / CHUNK_ROWS]).rows[slot % CHUNK_ROWS],
-                pending.take().unwrap(),
-            )
-        })
+        let Some((first, place)) = home else {
+            // The key precedes every chunk: it becomes the first key of the
+            // first chunk, or of a new one when that is full.
+            let roomy = self
+                .chunks
+                .first_key_value()
+                .filter(|(_, chunk)| chunk.keys.len() < CHUNK_ROWS)
+                .map(|(&first, _)| first);
+            match roomy.and_then(|first| self.chunks.remove(&first)) {
+                Some(mut chunk) => {
+                    Rc::make_mut(&mut chunk).place(0, address, insn);
+                    self.chunks.insert(address, chunk);
+                }
+                None => {
+                    self.chunks.insert(address, Rc::new(InstructionChunk::of(address, insn)));
+                }
+            }
+            self.len += 1;
+            return None;
+        };
+        if let Place::After = place {
+            self.chunks.insert(address, Rc::new(InstructionChunk::of(address, insn)));
+            self.len += 1;
+            return None;
+        }
+        let chunk = Rc::make_mut(self.chunks.get_mut(&first)?);
+        match place {
+            Place::Taken(at) => return Some(std::mem::replace(&mut chunk.rows[at], insn)),
+            Place::Within(at) => chunk.place(at, address, insn),
+            Place::Split(at) => {
+                let middle = chunk.keys.len() / 2;
+                let mut upper = InstructionChunk::empty();
+                upper.keys.extend(chunk.keys.drain(middle..));
+                upper.rows.extend(chunk.rows.drain(middle..));
+                if at <= middle {
+                    chunk.place(at, address, insn);
+                } else {
+                    upper.place(at - middle, address, insn);
+                }
+                let upper_first = upper.keys[0];
+                self.chunks.insert(upper_first, Rc::new(upper));
+            }
+            Place::After => {}
+        }
+        self.len += 1;
+        None
+    }
+
+    /// The chunk that would hold `address`, and the row it is at.
+    fn find(&self, address: u64) -> Option<(&InstructionChunk, usize)> {
+        let (_, chunk) = self.chunks.range(..=address).next_back()?;
+        let at = chunk.keys.binary_search(&address).ok()?;
+        Some((chunk, at))
     }
 
     pub fn get(&self, address: &u64) -> Option<&Insn> {
-        let slot = self.index.get(*address)?;
-        Some(&self.chunks[slot / CHUNK_ROWS].rows[slot % CHUNK_ROWS])
+        let (chunk, at) = self.find(*address)?;
+        Some(&chunk.rows[at])
     }
 
     pub fn get_mut(&mut self, address: &u64) -> Option<&mut Insn> {
-        let slot = self.index.get(*address)?;
-        Some(&mut Rc::make_mut(&mut self.chunks[slot / CHUNK_ROWS]).rows[slot % CHUNK_ROWS])
+        let (_, chunk) = self.chunks.range_mut(..=*address).next_back()?;
+        let at = chunk.keys.binary_search(address).ok()?;
+        Some(&mut Rc::make_mut(chunk).rows[at])
     }
 
     pub fn contains_key(&self, address: &u64) -> bool {
-        self.index.contains_key(*address)
+        self.find(*address).is_some()
     }
 
     pub fn len(&self) -> usize {
-        self.index.len()
+        self.len
     }
 
-    pub fn keys(&self) -> impl Iterator<Item = &u64> {
-        self.index.keys()
+    pub fn keys(&self) -> impl DoubleEndedIterator<Item = &u64> {
+        self.chunks.values().flat_map(|chunk| chunk.keys.iter())
     }
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&u64, &Insn)> {
-        let chunks = &self.chunks;
-        self.index
-            .iter()
-            .map(move |(address, &slot)| (address, &chunks[slot / CHUNK_ROWS].rows[slot % CHUNK_ROWS]))
+        self.chunks.values().flat_map(|chunk| chunk.keys.iter().zip(chunk.rows.iter()))
     }
 
+    /// Return an address-ordered, double-ended view with the same bound
+    /// semantics as `BTreeMap::range`. The bounds pick the chunks; binary
+    /// searches trim the rows of each.
     pub fn range(
         &self,
         bounds: impl RangeBounds<u64>,
     ) -> impl DoubleEndedIterator<Item = (&u64, &Insn)> {
-        let chunks = &self.chunks;
-        self.index
-            .range(bounds)
-            .map(move |(address, &slot)| (address, &chunks[slot / CHUNK_ROWS].rows[slot % CHUNK_ROWS]))
+        let start = owned_bound(bounds.start_bound());
+        let end = owned_bound(bounds.end_bound());
+        // `BTreeMap::range` validates bounds while constructing its range
+        // only when the map has a root. An empty map therefore returns an
+        // empty iterator even for an otherwise-invalid range.
+        if !self.chunks.is_empty() {
+            assert_valid_range(&start, &end);
+        }
+        // The first chunk that can hold a key of the range is the one whose
+        // first key is the greatest not above the start.
+        let from = match start {
+            Bound::Unbounded => None,
+            Bound::Included(address) | Bound::Excluded(address) => {
+                self.chunks.range(..=address).next_back().map(|(&first, _)| first)
+            }
+        };
+        let chunk_bounds = (from.map_or(Bound::Unbounded, Bound::Included), end);
+        // An empty store was not validated; give its tree bounds it accepts.
+        let chunk_bounds = if self.chunks.is_empty() {
+            (Bound::Unbounded, Bound::Unbounded)
+        } else {
+            chunk_bounds
+        };
+        self.chunks.range(chunk_bounds).flat_map(move |(_, chunk)| {
+            let first = match start {
+                Bound::Included(address) => chunk.keys.partition_point(|key| *key < address),
+                Bound::Excluded(address) => chunk.keys.partition_point(|key| *key <= address),
+                Bound::Unbounded => 0,
+            };
+            let last = match end {
+                Bound::Included(address) => chunk.keys.partition_point(|key| *key <= address),
+                Bound::Excluded(address) => chunk.keys.partition_point(|key| *key < address),
+                Bound::Unbounded => chunk.keys.len(),
+            };
+            // A chunk the range only touches can trim to nothing.
+            let last = last.max(first);
+            chunk.keys[first..last].iter().zip(chunk.rows[first..last].iter())
+        })
     }
+}
+
+fn owned_bound(bound: Bound<&u64>) -> Bound<u64> {
+    match bound {
+        Bound::Included(address) => Bound::Included(*address),
+        Bound::Excluded(address) => Bound::Excluded(*address),
+        Bound::Unbounded => Bound::Unbounded,
+    }
+}
+
+fn assert_valid_range(start: &Bound<u64>, end: &Bound<u64>) {
+    let invalid = match (start, end) {
+        (Bound::Included(a), Bound::Included(b)) => a > b,
+        (Bound::Included(a), Bound::Excluded(b)) => a > b,
+        (Bound::Excluded(a), Bound::Included(b)) => a > b,
+        (Bound::Excluded(a), Bound::Excluded(b)) => a >= b,
+        _ => false,
+    };
+    assert!(!invalid, "range start is greater than range end");
 }
 
 impl FromIterator<(u64, Insn)> for InstructionStore {
@@ -144,6 +285,10 @@ mod tests {
                 in0: None,
             }])),
         }
+    }
+
+    fn nth(store: &InstructionStore, n: usize) -> &Rc<InstructionChunk> {
+        store.chunks.values().nth(n).unwrap()
     }
 
     fn same(actual: &Insn, expected: &Insn) {
@@ -216,15 +361,22 @@ mod tests {
         assert_eq!(
             store
                 .chunks
-                .iter()
+                .values()
                 .map(|chunk| chunk.rows.len())
                 .sum::<usize>(),
             store.len()
         );
         assert!(store
             .chunks
-            .iter()
-            .all(|chunk| chunk.rows.capacity() == CHUNK_ROWS));
+            .values()
+            .all(|chunk| chunk.rows.capacity() == CHUNK_ROWS && chunk.keys.len() == chunk.rows.len()));
+        // Every chunk is filed under its first key and ends before the next.
+        let firsts: Vec<u64> = store.chunks.keys().copied().collect();
+        for (n, (first, chunk)) in store.chunks.iter().enumerate() {
+            assert_eq!(*first, chunk.keys[0]);
+            assert!(chunk.keys.windows(2).all(|pair| pair[0] < pair[1]));
+            assert!(firsts.get(n + 1).is_none_or(|next| chunk.keys[chunk.keys.len() - 1] < *next));
+        }
     }
 
     #[test]
@@ -234,9 +386,9 @@ mod tests {
             .collect();
         let mut next = prior.clone();
 
-        assert!(Rc::ptr_eq(&prior.chunks[0], &next.chunks[0]));
-        assert!(Rc::ptr_eq(&prior.chunks[1], &next.chunks[1]));
-        assert!(Rc::ptr_eq(&prior.chunks[2], &next.chunks[2]));
+        assert!(Rc::ptr_eq(nth(&prior, 0), nth(&next, 0)));
+        assert!(Rc::ptr_eq(nth(&prior, 1), nth(&next, 1)));
+        assert!(Rc::ptr_eq(nth(&prior, 2), nth(&next, 2)));
 
         // Mutating the clone at the last row of a full chunk detaches that
         // chunk. Its vectors and p-code remain independent of the prior.
@@ -249,9 +401,9 @@ mod tests {
                 in0: None,
             });
         }
-        assert!(!Rc::ptr_eq(&prior.chunks[0], &next.chunks[0]));
-        assert!(Rc::ptr_eq(&prior.chunks[1], &next.chunks[1]));
-        assert!(Rc::ptr_eq(&prior.chunks[2], &next.chunks[2]));
+        assert!(!Rc::ptr_eq(nth(&prior, 0), nth(&next, 0)));
+        assert!(Rc::ptr_eq(nth(&prior, 1), nth(&next, 1)));
+        assert!(Rc::ptr_eq(nth(&prior, 2), nth(&next, 2)));
         same(
             prior.get(&((CHUNK_ROWS - 1) as u64)).unwrap(),
             &insn((CHUNK_ROWS - 1) as u64),
@@ -281,8 +433,8 @@ mod tests {
             row.operands = format!("{}_prior", row.operands).into();
             row.pcode.as_mut().unwrap().pop();
         }
-        assert!(Rc::ptr_eq(&prior.chunks[1], &next.chunks[1]));
-        assert!(!Rc::ptr_eq(&prior.chunks[2], &next.chunks[2]));
+        assert!(Rc::ptr_eq(nth(&prior, 1), nth(&next, 1)));
+        assert!(!Rc::ptr_eq(nth(&prior, 2), nth(&next, 2)));
         assert_eq!(
             prior.get(&((CHUNK_ROWS * 2) as u64)).unwrap().flows.len(),
             2
@@ -321,7 +473,7 @@ mod tests {
         same(&removed, &insn(CHUNK_ROWS as u64));
         removed.flows.push(7000);
         removed.operands = format!("{}_removed", removed.operands).into();
-        assert!(!Rc::ptr_eq(&prior.chunks[1], &next.chunks[1]));
+        assert!(!Rc::ptr_eq(nth(&prior, 1), nth(&next, 1)));
         assert_eq!(
             prior.get(&(CHUNK_ROWS as u64)).unwrap().operands,
             format!("target_{}", CHUNK_ROWS)
@@ -342,16 +494,16 @@ mod tests {
         let next = prior.clone();
         let mut newest = next.clone();
 
-        assert!(Rc::ptr_eq(&prior.chunks[0], &next.chunks[0]));
-        assert!(Rc::ptr_eq(&next.chunks[0], &newest.chunks[0]));
-        assert!(Rc::ptr_eq(&prior.chunks[1], &newest.chunks[1]));
+        assert!(Rc::ptr_eq(nth(&prior, 0), nth(&next, 0)));
+        assert!(Rc::ptr_eq(nth(&next, 0), nth(&newest, 0)));
+        assert!(Rc::ptr_eq(nth(&prior, 1), nth(&newest, 1)));
 
         for n in CHUNK_ROWS + 7..CHUNK_ROWS * 3 + 5 {
             newest.insert(n as u64, insn(n as u64));
         }
 
-        assert!(Rc::ptr_eq(&prior.chunks[0], &newest.chunks[0]));
-        assert!(!Rc::ptr_eq(&prior.chunks[1], &newest.chunks[1]));
+        assert!(Rc::ptr_eq(nth(&prior, 0), nth(&newest, 0)));
+        assert!(!Rc::ptr_eq(nth(&prior, 1), nth(&newest, 1)));
         same(prior.get(&1).unwrap(), &insn(1));
         same(next.get(&1).unwrap(), &insn(1));
         assert_eq!(prior.len(), CHUNK_ROWS + 7);
@@ -364,10 +516,41 @@ mod tests {
         );
         let capacity: usize = newest
             .chunks
-            .iter()
+            .values()
             .map(|chunk| chunk.rows.capacity())
             .sum();
         assert!(capacity - newest.len() < CHUNK_ROWS);
+    }
+
+    #[test]
+    fn a_row_inside_a_full_chunk_splits_it_and_every_row_is_still_found() {
+        let mut store: InstructionStore = (0..CHUNK_ROWS as u64 * 2)
+            .map(|n| (n * 4, insn(n * 4)))
+            .collect();
+        assert_eq!(store.chunks.len(), 2);
+        let untouched = Rc::clone(nth(&store, 1));
+
+        // Into the middle of the first chunk, then right behind that row.
+        assert!(store.insert(CHUNK_ROWS as u64 * 2 + 1, insn(1)).is_none());
+        assert!(store.insert(CHUNK_ROWS as u64 * 2 + 2, insn(2)).is_none());
+        assert_eq!(store.chunks.len(), 3);
+        assert!(Rc::ptr_eq(&untouched, nth(&store, 2)), "the other chunk is not rewritten");
+        assert_eq!(store.len(), CHUNK_ROWS * 2 + 2);
+        let keys: Vec<u64> = store.keys().copied().collect();
+        assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
+        for n in 0..CHUNK_ROWS as u64 * 2 {
+            same(store.get(&(n * 4)).unwrap(), &insn(n * 4));
+        }
+        same(store.get(&(CHUNK_ROWS as u64 * 2 + 1)).unwrap(), &insn(1));
+        assert!(store.get(&(CHUNK_ROWS as u64 * 2 + 3)).is_none());
+
+        // Before everything: the first chunk takes it and is filed anew.
+        assert!(store.insert(0, insn(0)).is_some());
+        let mut low: InstructionStore = [(8u64, insn(8)), (12, insn(12))].into_iter().collect();
+        assert!(low.insert(4, insn(4)).is_none());
+        assert_eq!(low.chunks.len(), 1);
+        assert_eq!(low.keys().copied().collect::<Vec<_>>(), [4, 8, 12]);
+        assert_eq!(low.range(..8).next_back().unwrap().0, &4);
     }
 
     #[test]
