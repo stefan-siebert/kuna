@@ -8379,17 +8379,19 @@ than pushing them onto a worklist itself, so a driver that routes successors
 somewhere else still runs the identical decode-and-claim policy. Indirect targets are recorded
 with their computed/indirect predicates but contribute no static successor.
 
-(kuna) Assembly capture retains operand bodies as per-instruction `String`s,
-but mnemonic spellings repeat heavily across a Listing. The walker interns each
-captured mnemonic into an immutable `Mnemonic` handle backed by shared text,
-with one pool per serial walk or parallel decode lane. Records on a lane then
-share one mnemonic allocation per distinct spelling; empty text uses an
-allocation-free sentinel. Parallel lanes keep independent pools, so this does
-not add a global lock, and identical spellings in different lanes may still
-have separate allocations. The public `decode_one` result remains `String`;
-`Insn` and `InsnLite` expose the string-like `Mnemonic` wrapper, so clients that
-construct those public records directly must convert text with `.into()` or use
-`Mnemonic::from`. This changes retained text ownership, not how assembly is
+(kuna) Mnemonic spellings and operand bodies both repeat heavily across a
+Listing. The walker interns each captured text into an immutable `Mnemonic` or
+`Operands` handle backed by shared text, numbered in a table of distinct
+spellings kept by the instruction store, or by the decode lane's shard while
+the lanes run (`decompiler/crates/kuna-analysis/src/listing/kuna_insnrow.rs
+(TextTable)`). Empty text uses an allocation-free sentinel. Parallel lanes keep
+independent tables, so this does not add a global lock; the merge looks each of
+a shard's spellings up once in the store's tables and files the shard's rows
+under the store's numbers, so the merged Listing holds one allocation per
+distinct spelling. The public `decode_one` result remains `String`; `Insn` and
+`InsnLite` expose the string-like wrappers, so clients that construct those
+public records directly must convert text with `.into()` or use
+`Mnemonic::from` / `Operands::from`. This changes retained text ownership, not how assembly is
 rendered: the interning sink receives the same callback from
 `Translate::one_instruction_with_assembly` that `decode_one` captures.
 
@@ -8417,7 +8419,12 @@ was walked by one lane while fifteen waited. So an interval left holding more
 than twice its share (one `32 x N`th) of the executable bytes is cut again, into
 pieces of about one share, at addresses rather than at entries
 (`Intervals::split_oversized`); ownership asks no more of a bound than that it is
-an address. The shards are then unioned in address order: the
+an address. A shard holds an instruction as the store will -- its address and
+a twelve-byte row, with its text numbered in the shard's own tables, and the
+record itself only where a row cannot state it
+(`decompiler/crates/kuna-analysis/src/listing/kuna_pdecode.rs (LaneInsns)`) --
+because the shards together are every record a second time, complete just when
+the merged store starts to fill. The shards are then unioned in address order: the
 seeds are pre-inserted exactly as the serial walk pre-inserts them, so a seeded
 entry keeps its name, and each shard's discovered records fold in behind them.
 
@@ -9039,9 +9046,8 @@ Three things the walk deliberately does **not** always produce. First, the human
 assembly text on each instruction: capturing it means rendering every
 instruction's assembly (`Translate::one_instruction_with_assembly`, which still
 falls back to a second SLEIGH parse where the p-code parse cannot be reused), a
-real per-instruction cost on top of the lift. Operands remain one owned string
-per instruction, while repeated mnemonic spellings share one immutable text
-allocation per decode lane. Capturing assembly is still pure waste whenever
+real per-instruction cost on top of the lift. Repeated mnemonic and operand
+spellings share one immutable text allocation each. Capturing assembly is still pure waste whenever
 nothing reads the text. Every bulk consumer of it — `noreturn_propagate`'s
 call/NOP idiom checks, `tailcallentry`, and `poolentry`'s literal-load operands —
 sits behind `listing`, so the walk captures text exactly when `listing` is on and

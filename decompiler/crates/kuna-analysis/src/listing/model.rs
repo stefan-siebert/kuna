@@ -11,7 +11,6 @@
 //! derived once from the emitted p-code by [`super::classify::classify`], the
 //! lifted copy of `p2_lift/flow.rs::xref_control_flow`.
 
-use std::collections::HashSet;
 use std::fmt;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -19,11 +18,12 @@ use std::sync::Arc;
 use kuna_num::opcodes::OpCode;
 use kuna_num::pcoderaw::VarnodeData;
 
-/// Immutable instruction text shared by records decoded on the same lane.
+/// Immutable instruction text shared by the records that spell it alike.
 ///
-/// `Insn` and `InsnLite` expose this as a string-like value, while a lane-local
-/// pool keeps repeated spellings from owning a separate allocation for every
-/// instruction. The allocation strategy stays private to the Listing model.
+/// `Insn` and `InsnLite` expose this as a string-like value, while the table of
+/// the store or the decode lane that keeps the records
+/// ([`super::kuna_insnrow::TextTable`]) holds each spelling once. The
+/// allocation strategy stays private to the Listing model.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Mnemonic(Option<Arc<str>>);
 
@@ -108,26 +108,6 @@ impl From<String> for Mnemonic {
 impl PartialEq<&str> for Mnemonic {
     fn eq(&self, other: &&str) -> bool {
         self.as_str() == *other
-    }
-}
-
-/// One mnemonic dictionary per serial walk or parallel decode lane.
-#[derive(Clone, Default)]
-pub(super) struct MnemonicPool {
-    values: HashSet<Arc<str>>,
-}
-
-impl MnemonicPool {
-    pub(super) fn intern(&mut self, text: &str) -> Mnemonic {
-        if text.is_empty() {
-            return Mnemonic::default();
-        }
-        if let Some(value) = self.values.get(text) {
-            return Mnemonic::from_arc(Arc::clone(value));
-        }
-        let value: Arc<str> = Arc::from(text);
-        self.values.insert(Arc::clone(&value));
-        Mnemonic::from_arc(value)
     }
 }
 
@@ -216,33 +196,23 @@ impl PartialEq<Operands> for String {
     }
 }
 
-/// One operand dictionary per serial walk or parallel decode lane.
-#[derive(Clone, Default)]
-pub(super) struct OperandPool {
-    values: MnemonicPool,
-}
-
-impl OperandPool {
-    pub(super) fn intern(&mut self, text: &str) -> Operands {
-        Operands(self.values.intern(text))
-    }
-}
-
 // The text fields are two words each; the record's size rests on it.
 const _: () = assert!(std::mem::size_of::<Operands>() == 16);
 
 #[cfg(test)]
 mod operands_tests {
-    use super::{OperandPool, Operands};
+    use super::Operands;
+    use std::sync::Arc;
 
     #[test]
-    fn a_lane_shares_equal_operand_text_and_it_outlives_the_pool() {
+    fn shared_operand_text_is_one_allocation_and_outlives_who_shared_it() {
         let (first, second, other) = {
-            let mut pool = OperandPool::default();
-            (pool.intern("EDI,0x2"), pool.intern("EDI,0x2"), pool.intern("EAX,EAX"))
+            let held: Arc<str> = Arc::from("EDI,0x2");
+            (Operands::from_shared(Some(&held)), Operands::from_shared(Some(&held)), Operands::from("EAX,EAX"))
         };
         assert_eq!(first, second);
         assert!(std::ptr::eq(first.as_str(), second.as_str()), "one allocation for one spelling");
+        assert!(Arc::ptr_eq(first.shared().unwrap(), second.shared().unwrap()));
         assert_ne!(first, other);
         assert_eq!(first, "EDI,0x2");
         assert_eq!(first.to_string(), "EDI,0x2");
@@ -251,8 +221,8 @@ mod operands_tests {
 
     #[test]
     fn empty_operands_hold_nothing_and_owned_text_converts() {
-        let mut pool = OperandPool::default();
-        assert_eq!(pool.intern(""), Operands::default());
+        assert_eq!(Operands::from_shared(None), Operands::default());
+        assert!(Operands::default().shared().is_none());
         assert!(Operands::default().is_empty());
         assert_eq!(Operands::from(String::from("r0,r0")), Operands::from("r0,r0"));
         assert_eq!(String::from("r0,r0"), Operands::from("r0,r0"));
@@ -564,14 +534,14 @@ mod fall_through_tests {
 
 #[cfg(test)]
 mod mnemonic_tests {
-    use super::{Mnemonic, MnemonicPool};
+    use super::Mnemonic;
     use std::sync::Arc;
 
     #[test]
-    fn a_lane_reuses_spellings_and_owns_them_after_the_pool_drops() {
+    fn a_shared_spelling_is_one_allocation_and_outlives_who_shared_it() {
         let (first, second) = {
-            let mut pool = MnemonicPool::default();
-            (pool.intern("MOV"), pool.intern("MOV"))
+            let held: Arc<str> = Arc::from("MOV");
+            (Mnemonic::from_shared(Some(&held)), Mnemonic::from_shared(Some(&held)))
         };
 
         assert_eq!(first, second);
@@ -587,25 +557,19 @@ mod mnemonic_tests {
     }
 
     #[test]
-    fn different_lanes_do_not_share_a_global_pool() {
-        let mut first_lane = MnemonicPool::default();
-        let mut second_lane = MnemonicPool::default();
-        let first = first_lane.intern("BL");
-        let second = second_lane.intern("BL");
+    fn equal_text_made_apart_compares_equal_without_sharing() {
+        let first = Mnemonic::from("BL");
+        let second = Mnemonic::from("BL");
 
         assert_eq!(first, second);
-        assert!(!Arc::ptr_eq(
-            first.0.as_ref().unwrap(),
-            second.0.as_ref().unwrap(),
-        ));
+        assert!(!Arc::ptr_eq(first.shared().unwrap(), second.shared().unwrap()));
     }
 
     #[test]
     fn empty_text_has_no_allocation_and_owned_unicode_roundtrips() {
-        let mut pool = MnemonicPool::default();
         let from_str = Mnemonic::from("");
         let from_string = Mnemonic::from(String::new());
-        let interned = pool.intern("");
+        let interned = Mnemonic::from_shared(Some(&Arc::from("")));
         assert_eq!(from_str, Mnemonic::default());
         assert_eq!(from_string, Mnemonic::default());
         assert_eq!(interned, Mnemonic::default());

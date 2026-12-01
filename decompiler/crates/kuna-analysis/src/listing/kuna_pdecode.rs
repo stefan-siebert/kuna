@@ -53,9 +53,8 @@ use kuna_sleigh::translate::Translate;
 use super::context::ContextPainter;
 use super::decode::decode_one;
 use super::kuna_insnstore::InstructionStore;
-use super::model::{
-    DiscoveredFunction, Insn, InsnLite, Mnemonic, MnemonicPool, OperandPool, Operands, Reference,
-};
+use super::kuna_insnrow::{Row, TextTable};
+use super::model::{DiscoveredFunction, Insn, InsnLite, Mnemonic, Operands, Reference, Targets};
 use super::walk::{
     self, CallbackEvidence, CallbackSink, InsnSink, RefCollector, StepCtx, Successors, WalkPolicy,
     WalkState,
@@ -535,18 +534,46 @@ impl Crossing {
 ///
 /// The shards together are every record of the program a second time, and
 /// they are complete just when the merged store starts to fill, so what a
-/// shard holds beyond its records is the walk's peak. Hence a bit per address
-/// for the membership test ([`SeenBits`]) rather than a hashed key per
-/// instruction, and a list that grows in steps ([`LaneInsns::record`]) rather
-/// than by doubling: on a 368 MB image (69.3 M instructions) the walk's peak
-/// commit fell from 15.2 GB to 10.8 GB, 10.2 GB of which is the merged
-/// Listing itself.
+/// shard holds is the walk's peak. Hence a record is held as the store will
+/// hold it -- an address and a [`Row`], its text numbered in the shard's own
+/// two tables, and whole only where a row cannot state it -- hence a bit per
+/// address for the membership test ([`SeenBits`]) rather than a hashed key
+/// per instruction, and a list that grows in steps ([`LaneInsns::record`])
+/// rather than by doubling.
 #[derive(Default)]
 struct LaneInsns {
     seen: SeenBits,
-    out: Vec<InsnLite>,
-    mnemonics: MnemonicPool,
-    operands: OperandPool,
+    out: Vec<LaneRow>,
+    /// The records a row cannot state; a whole row's slot is here, and the
+    /// merge takes each once.
+    whole: Vec<Option<InsnLite>>,
+    mnemonics: TextTable,
+    operands: TextTable,
+}
+
+/// One record of a shard.
+struct LaneRow {
+    addr: u64,
+    row: Row,
+}
+
+impl LaneInsns {
+    /// The bytes the shard's two text tables hold.
+    fn bytes_of_text(&self) -> u64 {
+        self.mnemonics.bytes().saturating_add(self.operands.bytes())
+    }
+
+    /// The record of a row this shard made, built from the shard's tables.
+    fn read(&self, addr: u64, row: Row) -> InsnLite {
+        InsnLite {
+            addr,
+            len: row.len(),
+            flow: row.flow(),
+            flows: row.target(addr).map_or_else(Targets::new, |target| Targets::from([target])),
+            mnemonic: Mnemonic::from_shared(self.mnemonics.text(row.mnemonic())),
+            operands: Operands::from_shared(self.operands.text(row.operands())),
+        }
+    }
 }
 
 /// The least a full record list grows by, in records.
@@ -557,19 +584,35 @@ impl InsnSink for LaneInsns {
         self.seen.contains(vma)
     }
     fn intern_mnemonic(&mut self, text: &str) -> Mnemonic {
-        self.mnemonics.intern(text)
+        match self.mnemonics.number(text, None).and_then(|id| self.mnemonics.text(id)) {
+            Some(shared) => Mnemonic::from_shared(Some(shared)),
+            None => Mnemonic::from(text),
+        }
     }
     fn intern_operands(&mut self, text: &str) -> Operands {
-        self.operands.intern(text)
+        match self.operands.number(text, None).and_then(|id| self.operands.text(id)) {
+            Some(shared) => Operands::from_shared(Some(shared)),
+            None => Operands::from(text),
+        }
     }
     fn record(&mut self, insn: InsnLite) {
         self.seen.insert(insn.addr);
+        let addr = insn.addr;
+        let row = Row::target_field(addr, addr, insn.len, &insn.flows, false).and_then(|target| {
+            let mnemonic = self.mnemonics.number(insn.mnemonic.as_str(), insn.mnemonic.shared())?;
+            let operands = self.operands.number(insn.operands.as_str(), insn.operands.shared())?;
+            Some(Row::new(target, insn.len, insn.flow, u16::try_from(mnemonic).ok()?, operands))
+        });
+        let row = row.unwrap_or_else(|| {
+            self.whole.push(Some(insn));
+            Row::whole(self.whole.len() - 1)
+        });
         // An eighth more, not twice as much: the spare half of a doubled
         // buffer is committed in every shard at once.
         if self.out.len() == self.out.capacity() {
             self.out.reserve_exact((self.out.len() / 8).max(SHARD_GROWTH_FLOOR));
         }
-        self.out.push(insn);
+        self.out.push(LaneRow { addr, row });
     }
 }
 
@@ -1115,7 +1158,7 @@ fn run(
             if at >= states.len() {
                 break;
             }
-            lock(&states[at]).insns.out.sort_unstable_by_key(|insn| insn.addr);
+            lock(&states[at]).insns.out.sort_unstable_by_key(|record| record.addr);
         }
 
         total_decodes.fetch_add(stats.decodes, Ordering::Relaxed);
@@ -1309,13 +1352,34 @@ fn reconcile(
     let mut previous: Option<u64> = None;
     for shard in shards {
         shard_bytes = shard_bytes
-            .saturating_add(bytes_of(shard.insns.out.len(), size_of::<InsnLite>()))
+            .saturating_add(bytes_of(shard.insns.out.len(), size_of::<LaneRow>()))
+            .saturating_add(bytes_of(shard.insns.whole.len(), size_of::<Option<InsnLite>>()))
+            .saturating_add(shard.insns.bytes_of_text())
             .saturating_add(shard.insns.seen.bytes())
             .saturating_add(bytes_of(shard.funcs.len(), size_of::<(u64, DiscoveredFunction)>()))
             .saturating_add(bytes_of(shard.visited.len(), size_of::<u64>()))
             .saturating_add(bytes_of(shard.callbacks.refs.len(), 2 * size_of::<u64>()));
-        for lite in shard.insns.out {
-            let vma = lite.addr;
+        // This shard's text numbers in the store's tables: each spelling is
+        // looked up once a shard, and the rows are then filed as they are,
+        // without a record being built.
+        let mut lane = shard.insns;
+        let mnemonic_ids: Vec<Option<u16>> =
+            lane.mnemonics.texts().iter().map(|text| insns.mnemonic_number(text)).collect();
+        let operand_ids: Vec<Option<u32>> =
+            lane.operands.texts().iter().map(|text| insns.operands_number(text)).collect();
+        let renumbered = |row: Row| {
+            let mnemonic = match row.mnemonic() {
+                0 => 0,
+                id => mnemonic_ids[id as usize - 1]?, // cast: an index of this shard's table
+            };
+            let operands = match row.operands() {
+                0 => 0,
+                id => operand_ids[id as usize - 1]?, // cast: as above
+            };
+            Some(row.renumbered(mnemonic, operands))
+        };
+        for record in std::mem::take(&mut lane.out) {
+            let vma = record.addr;
             // The shards are disjoint by construction, so this can only fire on
             // a router or owner() bug -- in which case the parallel result is
             // discarded rather than silently missing an instruction.
@@ -1323,7 +1387,16 @@ fn reconcile(
                 return Err(Refusal::Collision);
             }
             previous = Some(vma);
-            insns.insert(vma, Insn::from(lite));
+            if record.row.is_whole() {
+                let lite = lane.whole[record.row.slot()].take().expect("a whole row's record is taken once");
+                insns.insert(vma, Insn::from(lite));
+            } else if let Some(row) = renumbered(record.row) {
+                insns.insert_row(vma, row);
+            } else {
+                // The store's numbers ran out for this text: it keeps the
+                // record itself.
+                insns.insert(vma, Insn::from(lane.read(vma, record.row)));
+            }
         }
         for (entry, record) in shard.funcs {
             funcs.entry(entry).or_insert(record);
@@ -1672,6 +1745,42 @@ mod tests {
         assert!(shard.out.iter().map(|insn| insn.addr).eq((0..count).map(|i| 0x1000 + 4 * i)));
         assert!(shard.decoded(0x1000) && shard.decoded(0x1000 + 4 * (count - 1)));
         assert!(!shard.decoded(0x1001) && !shard.decoded(0x1000 + 4 * count));
+    }
+
+    #[test]
+    fn a_shard_holds_a_row_where_a_row_states_the_record_and_the_record_where_not() {
+        let mut shard = LaneInsns::default();
+        let mut call = lite(0x1000, 5);
+        call.flows = [0x2000].into();
+        call.mnemonic = shard.intern_mnemonic("CALL");
+        call.operands = shard.intern_operands("0x2000");
+        let mut switch = lite(0x1005, 7);
+        switch.flows = [0x3000, 0x3010].into();
+        switch.mnemonic = shard.intern_mnemonic("JMP");
+        let mut again = lite(0x100c, 5);
+        again.flows = [0x2000].into();
+        again.mnemonic = "CALL".into();
+        again.operands = "0x2000".into();
+        for insn in [call.clone(), switch.clone(), again.clone()] {
+            shard.record(insn);
+        }
+
+        assert_eq!(shard.out.len(), 3);
+        assert_eq!(shard.whole.len(), 1, "only the two-target record is kept whole");
+        assert_eq!(shard.mnemonics.texts().len(), 2);
+        assert_eq!(shard.operands.texts().len(), 1, "equal text made apart is numbered once");
+        let (first, second, third) = (&shard.out[0], &shard.out[1], &shard.out[2]);
+        assert!(!first.row.is_whole() && second.row.is_whole() && !third.row.is_whole());
+        assert_eq!(first.row.operands(), third.row.operands());
+        for (record, want) in [(first, &call), (third, &again)] {
+            let read = shard.read(record.addr, record.row);
+            assert_eq!((read.addr, read.len, read.flow), (want.addr, want.len, want.flow));
+            assert_eq!(read.flows, want.flows);
+            assert_eq!((read.mnemonic.as_str(), read.operands.as_str()), ("CALL", "0x2000"));
+        }
+        let kept = shard.whole[second.row.slot()].as_ref().unwrap();
+        assert_eq!((kept.addr, kept.flows.len(), kept.mnemonic.as_str()), (0x1005, 2, "JMP"));
+        assert!(shard.bytes_of_text() > 0);
     }
 
     #[test]

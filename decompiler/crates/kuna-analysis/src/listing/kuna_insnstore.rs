@@ -2,18 +2,14 @@
 //! that are their own index.
 //!
 //! A chunk holds up to [`CHUNK_ROWS`] rows in ascending key order: a key column
-//! of offsets from the chunk's base address, and beside it one [`Row`] a key --
-//! the flow shape and length, the one static target as a distance, and the
-//! mnemonic and operand text as numbers in the store's two text tables. The
-//! chunks are kept in a tree by their first key, and every key of one chunk
-//! precedes the first key of the next; an exact lookup finds the chunk in the
-//! tree and the row by a binary search of its keys.
+//! of offsets from the chunk's base address, and beside it one [`Row`] a key
+//! (see [`super::kuna_insnrow`]), its text numbered in the store's two tables.
+//! The chunks are kept in a tree by their first key, and every key of one
+//! chunk precedes the first key of the next; an exact lookup finds the chunk
+//! in the tree and the row by a binary search of its keys.
 //!
-//! A record a row cannot state -- several static targets or one farther than
-//! 2 GiB, captured p-code, a length of 31 bytes or more, an address that is
-//! not its key, a mnemonic past the 65 535th distinct one -- is kept whole in
-//! its chunk and the row points at it. Nothing is rounded or dropped to make a
-//! record fit.
+//! A record a row cannot state is kept whole in its chunk and the row points
+//! at it.
 //!
 //! So a reader is handed the record, not a reference into the store: a
 //! [`Cow`], borrowed for a record kept whole and built from its row otherwise.
@@ -37,18 +33,10 @@ use std::ops::{Bound, RangeBounds};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use kuna_decomp::kuna_fasthash::FxHashMap;
-
-use super::model::{Flow, Insn, Mnemonic, Operands, Targets};
+use super::kuna_insnrow::{Row, TextTable};
+use super::model::{Insn, Mnemonic, Operands, Targets};
 
 const CHUNK_ROWS: usize = 1024;
-
-/// The length field's value for a row whose record is kept whole.
-const WHOLE: u16 = 31;
-const LEN_BITS: u32 = 5;
-const LEN_MASK: u16 = (1 << LEN_BITS) - 1;
-/// The target field of an instruction without a static target.
-const NO_TARGET: u32 = i32::MIN as u32;
 
 #[derive(Default, Clone)]
 pub(super) struct InstructionStore {
@@ -65,36 +53,6 @@ struct Texts {
     operands: TextTable,
 }
 
-/// Distinct spellings numbered from 1 in the order they arrived; 0 is the
-/// empty text and has no entry.
-#[derive(Default, Clone)]
-struct TextTable {
-    ids: FxHashMap<Arc<str>, u32>,
-    texts: Vec<Arc<str>>,
-}
-
-impl TextTable {
-    fn id(&self, text: &str) -> Option<u32> {
-        if text.is_empty() {
-            Some(0)
-        } else {
-            self.ids.get(text).copied()
-        }
-    }
-
-    /// Number a spelling not seen before. `None` when the numbers ran out.
-    fn add(&mut self, text: Arc<str>) -> Option<u32> {
-        let id = u32::try_from(self.texts.len() + 1).ok()?;
-        self.ids.insert(Arc::clone(&text), id);
-        self.texts.push(text);
-        Some(id)
-    }
-
-    fn text(&self, id: u32) -> Option<&Arc<str>> {
-        self.texts.get((id as usize).checked_sub(1)?)
-    }
-}
-
 /// The number of `text` in the table `pick` selects, adding it when new. A
 /// spelling already numbered leaves a shared table shared.
 fn text_id(
@@ -107,25 +65,8 @@ fn text_id(
     if let Some(id) = peek(texts).id(text) {
         return Some(id);
     }
-    let text = shared.map_or_else(|| Arc::from(text), Arc::clone);
-    pick(Rc::make_mut(texts)).add(text)
+    pick(Rc::make_mut(texts)).number(text, shared)
 }
-
-/// What a row says of an instruction beside its key.
-#[derive(Clone, Copy)]
-struct Row {
-    /// The one static target as a signed distance from the key, [`NO_TARGET`]
-    /// for none; for a record kept whole, its place in the chunk's `whole`.
-    target: u32,
-    /// The operand text's number.
-    operands: u32,
-    /// The mnemonic's number.
-    mnemonic: u16,
-    /// The flow shape's code above the length, or [`WHOLE`] in the length.
-    shape: u16,
-}
-
-const _: () = assert!(std::mem::size_of::<Row>() == 12);
 
 /// A record as it is filed: as a row, or whole.
 enum Filed {
@@ -185,7 +126,7 @@ impl InstructionChunk {
             Filed::Row(row) => row,
             Filed::Whole(insn) => {
                 self.whole.push(insn);
-                Row { target: (self.whole.len() - 1) as u32, operands: 0, mnemonic: 0, shape: WHOLE }
+                Row::whole(self.whole.len() - 1)
             }
         }
     }
@@ -201,8 +142,8 @@ impl InstructionChunk {
         let old = self.read(at, texts).into_owned();
         self.rows[at] = match (filed, self.rows[at]) {
             // A record kept whole that stays whole keeps its slot.
-            (Filed::Whole(insn), row) if row.shape & LEN_MASK == WHOLE => {
-                self.whole[row.target as usize] = insn;
+            (Filed::Whole(insn), row) if row.is_whole() => {
+                self.whole[row.slot()] = insn;
                 row
             }
             (filed, _) => self.row_of(filed),
@@ -213,22 +154,17 @@ impl InstructionChunk {
     /// The record at `at`.
     fn read<'a>(&'a self, at: usize, texts: &Texts) -> Cow<'a, Insn> {
         let row = self.rows[at];
-        if row.shape & LEN_MASK == WHOLE {
-            return Cow::Borrowed(&self.whole[row.target as usize]);
+        if row.is_whole() {
+            return Cow::Borrowed(&self.whole[row.slot()]);
         }
         let addr = self.key(at);
-        let flows = if row.target == NO_TARGET {
-            Targets::new()
-        } else {
-            Targets::from([addr.wrapping_add(i64::from(row.target as i32) as u64)])
-        };
         Cow::Owned(Insn {
             addr,
-            len: u32::from(row.shape & LEN_MASK),
-            flow: Flow::from_code(row.shape >> LEN_BITS),
-            flows,
-            mnemonic: Mnemonic::from_shared(texts.mnemonics.text(u32::from(row.mnemonic))),
-            operands: Operands::from_shared(texts.operands.text(row.operands)),
+            len: row.len(),
+            flow: row.flow(),
+            flows: row.target(addr).map_or_else(Targets::new, |target| Targets::from([target])),
+            mnemonic: Mnemonic::from_shared(texts.mnemonics.text(row.mnemonic())),
+            operands: Operands::from_shared(texts.operands.text(row.operands())),
             pcode: None,
         })
     }
@@ -242,9 +178,9 @@ impl InstructionChunk {
         // the slots nothing points at any more go with the old vector.
         let all = std::mem::take(&mut self.whole);
         for chunk in [&mut *self, &mut upper] {
-            for row in chunk.rows.iter_mut().filter(|row| row.shape & LEN_MASK == WHOLE) {
-                chunk.whole.push(all[row.target as usize].clone());
-                row.target = (chunk.whole.len() - 1) as u32;
+            for row in chunk.rows.iter_mut().filter(|row| row.is_whole()) {
+                chunk.whole.push(all[row.slot()].clone());
+                *row = Row::whole(chunk.whole.len() - 1);
             }
         }
         upper
@@ -297,16 +233,9 @@ impl InstructionStore {
     /// `insn` as it is filed under `address`: a row when a row states all of
     /// it, the record itself otherwise.
     fn file(&mut self, address: u64, insn: Insn) -> Filed {
-        if insn.addr != address || insn.pcode.is_some() || insn.len >= u32::from(WHOLE) {
+        let Some(target) = Row::target_field(address, insn.addr, insn.len, &insn.flows, insn.pcode.is_some())
+        else {
             return Filed::Whole(insn);
-        }
-        let target = match insn.flows.as_slice() {
-            [] => NO_TARGET,
-            [target] => match i32::try_from(target.wrapping_sub(address) as i64) {
-                Ok(distance) if distance as u32 != NO_TARGET => distance as u32,
-                _ => return Filed::Whole(insn),
-            },
-            _ => return Filed::Whole(insn),
         };
         let mnemonic = text_id(
             &mut self.texts,
@@ -326,16 +255,35 @@ impl InstructionStore {
         let (Some(mnemonic), Some(operands)) = (mnemonic, operands) else {
             return Filed::Whole(insn);
         };
-        Filed::Row(Row {
-            target,
-            operands,
-            mnemonic,
-            shape: insn.flow.code() << LEN_BITS | insn.len as u16,
-        })
+        Filed::Row(Row::new(target, insn.len, insn.flow, mnemonic, operands))
+    }
+
+    /// The number of a mnemonic in this store's table, added when new; `None`
+    /// past the 65,535th. For rows made elsewhere ([`InstructionStore::insert_row`]).
+    pub(super) fn mnemonic_number(&mut self, text: &Arc<str>) -> Option<u16> {
+        text_id(&mut self.texts, |texts| &mut texts.mnemonics, |texts| &texts.mnemonics, text, Some(text))
+            .and_then(|id| u16::try_from(id).ok())
+    }
+
+    /// The number of an operand text in this store's table, added when new.
+    pub(super) fn operands_number(&mut self, text: &Arc<str>) -> Option<u32> {
+        text_id(&mut self.texts, |texts| &mut texts.operands, |texts| &texts.operands, text, Some(text))
+    }
+
+    /// File a row made elsewhere, its text numbered in this store's tables
+    /// ([`InstructionStore::mnemonic_number`]), under `address`. The row
+    /// states a record of that address; a whole row is not one.
+    pub(super) fn insert_row(&mut self, address: u64, row: Row) -> Option<Insn> {
+        debug_assert!(!row.is_whole());
+        self.insert_filed(address, Filed::Row(row))
     }
 
     pub fn insert(&mut self, address: u64, insn: Insn) -> Option<Insn> {
         let filed = self.file(address, insn);
+        self.insert_filed(address, filed)
+    }
+
+    fn insert_filed(&mut self, address: u64, filed: Filed) -> Option<Insn> {
         let home = self.chunks.range(..=address).next_back().map(|(&first, chunk)| {
             let full = chunk.keys.len() >= CHUNK_ROWS;
             let place = match (chunk.search(address), chunk.offset(address)) {
@@ -1036,7 +984,7 @@ mod tests {
         store
             .chunks
             .values()
-            .map(|chunk| chunk.rows.iter().filter(|row| row.shape & LEN_MASK == WHOLE).count())
+            .map(|chunk| chunk.rows.iter().filter(|row| row.is_whole()).count())
             .sum()
     }
 
@@ -1111,8 +1059,8 @@ mod tests {
         }
         let texts: Vec<Operands> = store.iter().map(|(_, insn)| insn.operands.clone()).collect();
         assert!(texts.iter().all(|text| std::ptr::eq(text.as_str(), shared.as_str())));
-        assert_eq!(store.texts.operands.texts.len(), 1);
-        assert_eq!(store.texts.mnemonics.texts.len(), 1);
+        assert_eq!(store.texts.operands.texts().len(), 1);
+        assert_eq!(store.texts.mnemonics.texts().len(), 1);
 
         let prior = store.clone();
         assert!(Rc::ptr_eq(&prior.texts, &store.texts));
@@ -1121,7 +1069,7 @@ mod tests {
         assert!(Rc::ptr_eq(&prior.texts, &store.texts));
         store.insert(20, plain(20, 4, &[], "XOR", "EAX,EAX"));
         assert!(!Rc::ptr_eq(&prior.texts, &store.texts));
-        assert_eq!(prior.texts.mnemonics.texts.len(), 1);
+        assert_eq!(prior.texts.mnemonics.texts().len(), 1);
         assert_eq!(store.get(&20).unwrap().mnemonic, "XOR");
         assert_eq!(prior.get(&0).unwrap().operands, "EDI,0x2");
         assert!(prior.get(&20).is_none());

@@ -482,9 +482,8 @@ mod tests {
         assert_eq!(decoded.mnemonic, "PUSH");
         assert_eq!(decoded.stored_scalar_values, vec![0x2000]);
 
-        let mut pool = super::super::model::MnemonicPool::default();
         let listed = decode_one_listing(&sleigh, 0x1000, &ram, true, true, &mut |text| {
-            pool.intern(text)
+            text.into()
         }, None)
         .unwrap();
         assert_eq!(listed.len, decoded.len);
