@@ -195,14 +195,18 @@ pub(crate) fn open_fingerprint_matched(
             continue;
         };
         let guid = info.guid.to_string();
-        if locate::fingerprint_ok(cv, &guid, info.age) {
+        // The age the linker left in the DBI header, not the information
+        // stream's, which later tools raise (see `locate::fingerprint_ok`).
+        let dbi_age = pdb.debug_information().ok().and_then(|dbi| dbi.age());
+        if locate::fingerprint_ok(cv, &guid, info.age, dbi_age) {
             return Some(pdb);
         }
         kuna_base::notes::say_once(
             &label,
             &format!(
-                "[kuna pdb] {label}: age {} guid {} does not match the image's CodeView record \
-                 (age {} guid {}); not applied",
+                "[kuna pdb] {label}: age {} (information stream {}) guid {} does not match the \
+                 image's CodeView record (age {} guid {}); not applied",
+                dbi_age.unwrap_or(info.age),
                 info.age,
                 guid.to_uppercase(),
                 cv.age(),
