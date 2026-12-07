@@ -23,18 +23,16 @@ pub(super) fn independently_called(
         // The corpus hands out the record, not a reference: it is held here
         // for as long as its targets are read.
         let listed = if prefixes.contains_key(&at) { None } else { corpus.instruction_at(at) };
-        let (fall, flows, is_call) = if let Some(insn) = prefixes.get(&at) {
-            (insn.fall_through, insn.flows.as_slice(), insn.is_call)
+        let (fall, flows, calls) = if let Some(insn) = prefixes.get(&at) {
+            (insn.fall_through, insn.flows.as_slice(), insn.calls())
         } else if let Some(insn) = &listed {
-            (insn.fall_through(), insn.flows.as_slice(), insn.flow.is_call)
+            (insn.fall_through(), insn.flows.as_slice(), insn.calls())
         } else {
             continue;
         };
         pending.extend(fall);
         pending.extend(flows.iter().copied());
-        if is_call {
-            called.extend(flows.iter().copied());
-        }
+        called.extend(calls.iter().copied());
     }
     called
 }

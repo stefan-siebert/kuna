@@ -137,7 +137,8 @@ pub(crate) fn check_input_trial_use(
                 v.get_space().clone(),
                 v.get_offset(),
                 v.get_size(),
-                v.is_input(),
+                // (kuna `gostringargs`) a word of the function's own joined string input reads as that input
+                v.is_input() || crate::p3_dataflow::kuna_gostringpiece::own_string_word(data, vn).is_some(),
             )
         };
         let is_spacebase = vn_space.get_type() == spacetype::IPTR_SPACEBASE;
@@ -193,7 +194,14 @@ pub(crate) fn check_input_trial_use(
                     realistic,
                     solid,
                 );
-                if realistic || solid {
+                if (realistic || solid)
+                    && crate::p4_calls::kuna_varargstale::is_tail_trial(data, idx, trial_start)
+                    && crate::p4_calls::kuna_varargstale::stale(data, vn)
+                {
+                    // (kuna) `varargstale`: an earlier call's argument left in a
+                    // variadic call's tail slot is not this call's.
+                    data.get_call_specs_mut(idx).get_active_input().get_trial_mut(i).mark_no_use();
+                } else if realistic || solid {
                     // Clone the trial across `ancestor_op_use` (it needs `&mut
                     // data`, and its walk reads the populated qlst); write the
                     // mutated trial back afterward.
@@ -263,6 +271,14 @@ pub(crate) fn check_input_trial_use(
             trial.mark_active();
         } else if {
             let t = data.get_call_specs(idx).active_input().get_trial(i);
+            crate::p4_calls::kuna_vcallthis::receiver(data, idx, slot, t.get_address(), t.get_size())
+        } {
+            let trial = data.get_call_specs_mut(idx).get_active_input().get_trial_mut(i);
+            trial.set_ancestor_realistic();
+            trial.set_ancestor_solid();
+            trial.mark_active();
+        } else if {
+            let t = data.get_call_specs(idx).active_input().get_trial(i);
             crate::p4_calls::kuna_calleefloatreads::reads(data, data.get_call_specs(idx), t.get_address(), t.get_size())
         } {
             let trial = data.get_call_specs_mut(idx).get_active_input().get_trial_mut(i);
@@ -281,7 +297,7 @@ pub(crate) fn check_input_trial_use(
             };
             crate::p4_calls::kuna_calleedeadarg::trial_is_dead_in_callee(
                 data, idx, slot, &trial_addr, trial_size,
-            )
+            ) || crate::p4_calls::kuna_preparedreturn::trial_is_prepared_return(data, idx, slot, &trial_addr, trial_size)
         } {
             data.get_call_specs_mut(idx).get_active_input().get_trial_mut(i).mark_no_use();
         } else if {
@@ -353,6 +369,7 @@ pub(crate) fn check_input_trial_use(
                 ) {
                     data.get_call_specs_mut(idx).get_active_input().get_trial_mut(i).mark_inactive();
                     crate::p4_calls::kuna_varargforward::narrow_undeclared_upper(data, idx, i);
+                    crate::p4_calls::kuna_copiedconst::note(data, idx, i, vn);
                 }
             } else if crate::p4_calls::kuna_varargformat::activate_trial(
                 data, idx, i, &format_arguments,
@@ -387,6 +404,9 @@ pub(crate) fn check_input_trial_use(
             crate::p4_calls::kuna_directalias::refresh(data, aliascheck, vn);
         }
     }
+    // (kuna) `argkeep`: an argument register this call's callee never takes,
+    // carried across it to a later call that reads it, is the later call's.
+    crate::p4_calls::kuna_argkeep::release_carried(data, idx);
 }
 
 /// C++ `FuncCallSpecs::finalInputCheck` (`fspec.cc:5571`).
@@ -618,7 +638,10 @@ fn collect_output_trial_varnodes(fc: &mut FuncCallSpecs, data: &mut Funcdata) ->
                         }
                     }
                 };
-                let index = fc.get_active_output().which_trial(&vaddr, vsize);
+                let mut index = fc.get_active_output().which_trial(&vaddr, vsize);
+                if index < 0 {
+                    index = crate::p4_calls::kuna_passthrough::claimed_result_trial(data, op, fc.get_active_output(), &vaddr, vsize);
+                }
                 if index >= 0 {
                     trialvn[index as usize] = Some(vn);
                     // the exact varnode may have changed, reset the trial address

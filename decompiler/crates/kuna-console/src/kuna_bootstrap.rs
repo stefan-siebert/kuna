@@ -7,12 +7,13 @@ use std::rc::Rc;
 
 use kuna_base::error::KunaResult;
 use kuna_base::xml::Element;
+use crate::kuna_loadmap::LoadMap;
 use kuna_decomp::kuna_loadoptions::{self, LoadOptions, LoadScope};
 
 use crate::engine::{
-    arm_isa_from_env, bootstrap_image, bootstrap_image_bytes, bootstrap_mz_bytes,
-    bootstrap_object, bootstrap_object_bytes, bootstrap_raw_image, bootstrap_te, bootstrap_te_bytes, bootstrap_xml_image, classify_file,
-    xml_root_image, ArmIsa, ConsoleProgram, FileInput, Languages,
+    arm_isa_from_env, bootstrap_image, bootstrap_image_bytes, bootstrap_memory_map, bootstrap_mz_bytes,
+    bootstrap_object, bootstrap_raw_image, bootstrap_te, bootstrap_te_bytes, bootstrap_xml_image, classify_file,
+    xml_root_image, ArmIsa, ConsoleProgram, FileInput, Languages, ObjectInput,
 };
 
 /// Where a [`Bootstrap`] finds its languages: spec roots (a slice, array or
@@ -40,8 +41,8 @@ impl<L: Languages + ?Sized> LanguageSource for L {}
 ///
 /// Each setting has a default:
 ///
-/// - **target**: empty, so the input chooses its language. A raw image has no
-///   header to choose from and needs one.
+/// - **target**: empty, so the input chooses its language. A raw image or a
+///   memory map has no header to choose from and needs one.
 /// - **options**: none, so the load reads the process environment. Every
 ///   input puts the environment in force on the calling thread for the load,
 ///   even when another program's options are in force there, and the program
@@ -111,13 +112,17 @@ impl<'a, L: LanguageSource + ?Sized> Bootstrap<'a, L> {
     /// Load an object-format binary: ELF, PE, Mach-O or COFF, as
     /// [`bootstrap_from_object`](crate::engine::bootstrap_from_object) does.
     pub fn object(&self, path: &str) -> KunaResult<ConsoleProgram> {
+        self.load_object(ObjectInput::Disk(path, None))
+    }
+
+    fn load_object(&self, input: ObjectInput<'_, '_>) -> KunaResult<ConsoleProgram> {
         let isa = self.resolved_isa()?;
         match self.options {
             Some(options) => {
-                bootstrap_object(path, self.target, self.languages, isa, options, false)
+                bootstrap_object(input, self.target, self.languages, isa, options, false)
             }
             None => bootstrap_object(
-                path,
+                input,
                 self.target,
                 self.languages,
                 isa,
@@ -131,10 +136,20 @@ impl<'a, L: LanguageSource + ?Sized> Bootstrap<'a, L> {
     /// TE, a DOS `MZ`, or an object-format binary, as
     /// [`bootstrap_from_image`](crate::engine::bootstrap_from_image) does.
     pub fn image(&self, path: &str) -> KunaResult<ConsoleProgram> {
+        self.image_with_source(path, None)
+    }
+
+    /// As [`Self::image`], with an optional observer of the owned input bytes
+    /// before normalization. For dyld caches this is the extracted Mach-O.
+    pub fn image_with_source(
+        &self,
+        path: &str,
+        observe_source: Option<&mut dyn FnMut(&[u8])>,
+    ) -> KunaResult<ConsoleProgram> {
         let isa = self.resolved_isa()?;
         match self.options {
             Some(options) => {
-                bootstrap_image(path, self.target, self.languages, isa, options, false)
+                bootstrap_image(path, self.target, self.languages, isa, options, false, observe_source)
             }
             None => bootstrap_image(
                 path,
@@ -143,6 +158,7 @@ impl<'a, L: LanguageSource + ?Sized> Bootstrap<'a, L> {
                 isa,
                 &LoadOptions::from_env(),
                 true,
+                observe_source,
             ),
         }
     }
@@ -150,22 +166,8 @@ impl<'a, L: LanguageSource + ?Sized> Bootstrap<'a, L> {
     /// Load an object-format binary from bytes a caller has already read, as
     /// [`bootstrap_from_object_bytes_with_isa`](crate::engine::bootstrap_from_object_bytes_with_isa)
     /// does. `path` names the image and is never opened.
-    pub fn object_bytes(&self, path: &str, bytes: Vec<u8>) -> KunaResult<ConsoleProgram> {
-        let isa = self.resolved_isa()?;
-        match self.options {
-            Some(options) => {
-                bootstrap_object_bytes(path, bytes, self.target, self.languages, isa, options, false)
-            }
-            None => bootstrap_object_bytes(
-                path,
-                bytes,
-                self.target,
-                self.languages,
-                isa,
-                &LoadOptions::from_env(),
-                true,
-            ),
-        }
+    pub fn object_bytes(&self, path: &str, bytes: impl Into<Vec<u8>>) -> KunaResult<ConsoleProgram> {
+        self.load_object(ObjectInput::Bytes(path, bytes.into()))
     }
 
     /// Load a real image from bytes a caller has already read, choosing the
@@ -223,11 +225,26 @@ impl<'a, L: LanguageSource + ?Sized> Bootstrap<'a, L> {
         bootstrap_raw_image(path, self.target, base, None, isa, self.languages, None)
     }
 
+    /// Load a headerless image laid out by `map` into the target's default
+    /// code space: each byte-backed region loads its bytes at its address,
+    /// each zero-filled region reads as unknown memory, and the map's entries
+    /// and vector tables seed function discovery under their names. `label` is
+    /// a display name for the loaded image and is never opened on disk. Needs
+    /// a target, and an explicit ISA for a 32-bit ARM target unless `map`
+    /// declares Cortex-M vector tables (which imply Thumb mode). All regions
+    /// share the default code space (unified-space targets); addresses in
+    /// `map` are in target address units and scale to byte offsets on load.
+    pub fn memory_map(&self, label: &str, map: &LoadMap) -> KunaResult<ConsoleProgram> {
+        let isa = self.resolved_isa()?;
+        let _load = self.enter();
+        bootstrap_memory_map(label, self.target, map, self.languages, isa)
+    }
+
     /// Load a UEFI TE image, as [`bootstrap_from_te`](crate::engine::bootstrap_from_te) does.
     pub fn te(&self, path: &str) -> KunaResult<ConsoleProgram> {
         let isa = self.resolved_isa()?;
         let _load = self.enter();
-        bootstrap_te(path, self.target, self.languages, isa)
+        bootstrap_te(path, self.target, self.languages, isa, None)
     }
 
     /// Load a UEFI TE image from bytes already read from `path`, as

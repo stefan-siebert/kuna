@@ -162,6 +162,7 @@ impl InstructionChunk {
             addr,
             len: row.len(),
             flow: row.flow(),
+            call_count: Row::call_count(row.flow(), row.target(addr).is_some()),
             flows: row.target(addr).map_or_else(Targets::new, |target| Targets::from([target])),
             mnemonic: Mnemonic::from_shared(texts.mnemonics.text(row.mnemonic())),
             operands: Operands::from_shared(texts.operands.text(row.operands())),
@@ -233,7 +234,7 @@ impl InstructionStore {
     /// `insn` as it is filed under `address`: a row when a row states all of
     /// it, the record itself otherwise.
     fn file(&mut self, address: u64, insn: Insn) -> Filed {
-        let Some(target) = Row::target_field(address, insn.addr, insn.len, &insn.flows, insn.pcode.is_some())
+        let Some(target) = Row::target_field(address, insn.addr, insn.len, insn.flow, insn.call_count, &insn.flows, insn.pcode.is_some())
         else {
             return Filed::Whole(insn);
         };
@@ -481,6 +482,7 @@ mod tests {
         Insn {
             addr,
             len: 3,
+            call_count: 0,
             flow: FlowType {
                 has_fallthrough: true,
                 ..FlowType::default()
@@ -504,6 +506,7 @@ mod tests {
         assert_eq!(actual.len, expected.len);
         assert_eq!(actual.fall_through(), expected.fall_through());
         assert_eq!(actual.flow, expected.flow);
+        assert_eq!(actual.call_count, expected.call_count);
         assert_eq!(actual.flows, expected.flows);
         assert_eq!(actual.mnemonic, expected.mnemonic);
         assert_eq!(actual.operands, expected.operands);
@@ -973,6 +976,7 @@ mod tests {
                 ..FlowType::default()
             }
             .into(),
+            call_count: 0,
             flows: targets.into(),
             mnemonic: mnemonic.into(),
             operands: operands.into(),

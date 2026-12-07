@@ -68,6 +68,7 @@ mod tests {
         Insn {
             addr,
             len,
+            call_count: 0,
             flow: FlowType {
                 kind: if call {
                     FlowKind::ComputedCall

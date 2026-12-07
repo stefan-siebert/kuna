@@ -17,6 +17,11 @@ Modes are override batches, not resets: applying a second mode in one console
 session changes only the options that second mode names. Discover them with
 `kuna modes` (or `kuna modes --json`).
 
+On JVM inputs (class files, jars, directories; `docs/jvm.md`), `--mode` is accepted and
+validated like everywhere else, but every mode, `auto` included, means the JVM engine's
+defaults, which are Vineflower's: the presets name native options only, and the JVM
+engine has no size-dependent policy. Change its behavior with `--option jvm_*` instead.
+
 | Mode | What it does |
 |---|---|
 | `auto` | The default file-front-end policy: `aggressive` below 500 KiB, `reliable` from 500 KiB up to 2 MiB, and `fast` at 2 MiB or larger, with `ctypes` on at every size. |
@@ -224,10 +229,17 @@ are inert off their target). These are not, and the invariant test's
   `f ? a / b : c`) then keeps only the high word or returns nothing, where the
   default returns every word.
 
+- **`jnicalls`** — the Android native-to-Java call walk. Across 13 real APK
+  libraries (C++ JNI code, Flutter, Xamarin) it resolved one Java call, and its
+  load-time walk added 8.4% instructions on the ARM Xamarin runtime
+  `libmonodroid.so` (235 KB, so `auto` would pick `aggressive` for it), over the
+  5% speed budget. Turn it on for a library whose C code calls Java through
+  `JNIEnv` directly.
+
 These therefore stay manual per-run opt-ins (`--option dwarf_lines on`,
 `--option formatstring full`,
 `--option msvcstrappend on`, `--option bejoin on`, `--option regsigned on`,
-`--option regionedgeorder on`, `--option libgccsigs on`)
+`--option regionedgeorder on`, `--option libgccsigs on`, `--option jnicalls on`)
 even under `--mode aggressive`; a named `--option` still wins over the preset by
 last-write precedence. For `formatstring` only the `full` loop above is excluded:
 its `static` default reads the same format constants out of the image at load, so

@@ -287,6 +287,7 @@ mod tests {
         Insn {
             addr,
             len,
+            call_count: if kind == FlowKind::Call { flows.len() as u16 } else { 0 },
             flow: FlowType {
                 kind,
                 is_call: kind == FlowKind::Call,

@@ -44,6 +44,7 @@ fn plain(addr: u64, mnemonic: &str, operands: &str) -> Insn {
         addr,
         len: 4,
         flow: FlowType { kind: FlowKind::Fallthrough, has_fallthrough: true, ..Default::default() }.into(),
+        call_count: 0,
         flows: Default::default(),
         mnemonic: mnemonic.into(),
         operands: operands.into(),
@@ -70,6 +71,7 @@ fn call(addr: u64, callee: u64) -> Insn {
     let mut i = plain(addr, "bl", &format!("0x{callee:x}"));
     i.flow = FlowType { kind: FlowKind::Call, is_call: true, has_fallthrough: true, ..Default::default() }.into();
     i.flows = vec![callee].into();
+    i.call_count = 1;
     i
 }
 

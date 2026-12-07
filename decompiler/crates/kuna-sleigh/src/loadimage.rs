@@ -92,6 +92,15 @@ pub trait ImageBytes: Send + Sync + std::fmt::Debug {
 /// Symbols, sections and other metadata populate the decompiler's database
 /// during initialization; byte reads continue during analysis.
 pub trait LoadImage {
+    /// Whether this code entry is exported by the linked ELF dynamic symbol table.
+    fn is_elf_exported_function(&self, _entry: &Address) -> bool { false }
+
+    /// Whether a direct call at this address targets a loader-identified ELF import stub.
+    fn is_elf_import_entry(&self, _entry: &Address) -> bool { false }
+
+    /// Whether the linked ELF binds this literal slot to an undefined function symbol.
+    fn is_elf_import_slot(&self, _entry: &Address) -> bool { false }
+
     /// The container explicitly selects the ARM VFP procedure-call standard.
     fn arm_vfp_args(&self) -> bool { false }
 
@@ -134,6 +143,16 @@ pub trait LoadImage {
     ///        length is the C++ `size` parameter)
     /// \param addr is the starting address of the bytes to retrieve
     fn load_fill(&mut self, ptr: &mut [u8], addr: &Address) -> KunaResult<()>;
+
+    /// Are all bytes in this span supplied by the image, excluding decoder padding?
+    /// A loader without an authoritative byte map leaves the answer unknown.
+    fn supplied_bytes(&self, _addr: &Address, _size: u32) -> Option<bool> {
+        None
+    }
+
+    /// Permissions of the load segment whose data actually supplies this byte.
+    /// Section-only and raw images have no such program-header metadata.
+    fn backing_segment_flags(&self, _offset: u64) -> Option<u32> { None }
 
     /// (kuna) Where the staging window [`Self::load_fill`] reads through
     /// starts, `!0` when nothing is buffered; `None` for an image whose reads

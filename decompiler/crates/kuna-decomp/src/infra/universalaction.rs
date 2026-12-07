@@ -466,6 +466,7 @@ pub fn universal_sched(
         rrow!("subvar_shift", "subvar", crate::subflow::RuleSubvarShift::new("subvar")),
         rrow!("subvar_zext", "subvar", crate::subflow::RuleSubvarZext::new("subvar")),
         rrow!("subvar_sext", "subvar", crate::subflow::RuleSubvarSext::new("subvar")),
+        rrow!("wordreturn", "subvar", crate::kuna_wordreturn::RuleWordReturn::new("subvar")),
         rrow!("negatenegate", "analysis", crate::ruleaction_7::RuleNegateNegate),
         rrow!("conditionalmove", "conditionalexe", crate::ruleaction_7::RuleConditionalMove::new()),
         rrow!("orpredicate", "conditionalexe", crate::condexe::RuleOrPredicate::new("conditionalexe")),
@@ -611,6 +612,7 @@ pub fn universal_sched(
             act!(ActionDirectWrite::boxed("protorecovery_a", true)),
             act!(ActionDirectWrite::boxed("protorecovery_b", false)),
             act!(ActionActiveParam::boxed("protorecovery")),
+            act!(crate::p3_dataflow::kuna_stackalloc::ActionStackAlloc::boxed()),
             act!(ActionReturnRecovery::boxed("protorecovery")),
             act!(ActionRestrictLocal::boxed("localrecovery")),
             act!(ActionDeadCode::boxed("deadcode")),
@@ -735,6 +737,9 @@ pub fn universal_sched(
             // (kuna) `returndup calls`: split a cross-jumped `call f; return`
             // block per predecessor.
             act!(crate::p8_structure::kuna_returndupcalls::ActionReturnDupCalls::boxed("returnsplit")),
+            // (kuna) `tailmerge on`: split a merged tail call back per path when
+            // its paths pass different arguments.
+            act!(crate::p8_structure::kuna_tailmerge::ActionTailMergeSplit::boxed("returnsplit")),
             // (kuna) angr SAILR `ReturnDuplicatorHigh`, per-edge const narrowing (option
             // `earlyreturn`, default-OFF).  Sibling of ActionReturnDup: peels only the
             // CONSTANT arm of a mixed return phi (the guard's `return K`), leaving the
@@ -800,6 +805,10 @@ pub fn universal_sched(
             // gone before FuncLink gives it trials and heritage kills the argument
             // registers at it.
             act!(crate::kuna_chkstkdarwin::ActionChkstkDarwin::boxed("protorecovery")),
+            // (kuna) tailmerge (option `tailmerge`, default on): join the copies
+            // of a tail call the compiler made per path. On the raw p-code,
+            // before FuncLink gives the calls trials, so one call spec survives.
+            act!(crate::p8_structure::kuna_tailmerge::ActionTailMerge::boxed("blockrecovery")),
             act!(ActionNormalizeSetup::boxed("normalanalysis")),
             act!(ActionDefaultParams::boxed("base")),
             SchedNode::Action(Box::new(move || {
@@ -897,6 +906,8 @@ pub fn universal_sched(
             // of the constant if/else P3 RuleConditionalMove cannot fold.
             // Print-only mark; no p-code is touched, so OFF is byte-identical.
             act!(crate::p8_structure::kuna_iteboolean::ActionIteBoolean::boxed("blockrecovery")),
+            // (kuna `condfold auto`) `if (a) { if (b) S }` prints `if (a && b) S`.
+            act!(crate::p8_structure::kuna_nestand::ActionNestAnd::boxed("blockrecovery")),
             // (kuna) paramcopyhoist (option `paramcopyhoist`, default-OFF - a runtime
             // choice).  Re-anchors an unmodified incoming parameter's trim COPY in the
             // entry block so its copy-shadow prints with the other parameter spills.

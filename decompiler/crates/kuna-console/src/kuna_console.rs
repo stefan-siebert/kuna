@@ -184,6 +184,7 @@ pub fn kuna_live_value(conf: &Architecture, option: &str) -> Option<Cow<'static,
         "bytearrayc" => on_off(conf.print().options.bytearray_c),
         "partialaccess" => on_off(conf.print().options.partial_access),
         "infloopstyle" => if conf.print().options.inf_loop_top { "while" } else { "do" },
+        "chainassoc" => conf.print().options.chain_assoc.as_str(),
         "loopcontinue" => if conf.loop_continue_record { "auto" } else { on_off(conf.loop_continue) },
         "postinc" => on_off(conf.post_increment),
         "compareform" => {
@@ -196,6 +197,8 @@ pub fn kuna_live_value(conf: &Architecture, option: &str) -> Option<Cow<'static,
         // C++ `arraynotation` reads `conf->print` (PrintC::getArrayNotation), now
         // exposed via `Architecture::print()` (the owned `PrintC`).
         "arraynotation" => on_off(conf.print().options.array_notation()),
+        "jnicalls" => on_off(conf.analysis_jnicalls),
+        "ndkbinder" => on_off(conf.analysis_ndkbinder),
         "jniregister" => on_off(conf.analysis_jniregister),
         "armfloatargs" => on_off(conf.arm_float_args),
         "callarrayextent" => on_off(conf.call_array_extent),
@@ -203,6 +206,7 @@ pub fn kuna_live_value(conf: &Architecture, option: &str) -> Option<Cow<'static,
         "globalarrayanchor" => on_off(conf.global_array_anchor),
         "opaquepredicate" => on_off(conf.opaque_predicate),
         "boolbranch" => if conf.bool_ret { "return" } else if conf.bool_branch_keep { "keep" } else { "fold" },
+        "passthrough" => if !conf.pass_through { "off" } else if conf.pass_through_imports { "on" } else { "bodies" },
         "memsetrecover" => on_off(conf.memset_recover),
         "rodatastring" => on_off(conf.rodata_string),
         "returnpair" => {
@@ -291,6 +295,7 @@ pub fn kuna_live_value(conf: &Architecture, option: &str) -> Option<Cow<'static,
         // None), so the no-program catalog byte-compat fixture is untouched.
         "noreturn_known" => on_off(conf.analysis_noreturn_known),
         "godwarfsig" => on_off(conf.analysis_godwarfsig),
+        "gostringargs" => on_off(conf.analysis_gostringargs),
         "libgccsigs" => on_off(conf.analysis_libgccsigs),
         "gotypeglobals" => on_off(conf.analysis_go_type_globals),
         // (kuna `libctypes`) Valued `off|opaque|glibc`, so the live token is the
@@ -330,6 +335,7 @@ pub fn kuna_live_value(conf: &Architecture, option: &str) -> Option<Cow<'static,
         "addrtable" => on_off(conf.analysis_addrtable),
         "listing" => on_off(conf.analysis_listing),
         "fid" => if !conf.analysis_fid { "off" } else if conf.analysis_fid_strict { "strict" } else { "on" },
+        "itaniumrtti" => if !conf.analysis_itaniumrtti { "off" } else if conf.itaniumrtti_types { "on" } else { "names" },
         "armframes" => if !conf.analysis_armframes { "off" }
             else if conf.analysis_armframes_full { "on" } else { "inventory" },
         "x86listingswitch" => on_off(conf.analysis_x86listingswitch),
@@ -353,6 +359,7 @@ pub fn kuna_live_value(conf: &Architecture, option: &str) -> Option<Cow<'static,
         "armconstshift" => conf.arm_constant_shift.as_str(),
         "armshiftguard" => conf.arm_shift_guard.as_str(),
         "rangetest" => conf.range_test.as_str(),
+        "typemerge" => conf.type_merge.as_str(),
         // (PR-8) Mach-O arm64e spec selection: reflects the recorded requested
         // state (the live spec-selection gate is the load-time env var, but the
         // catalog `current` mirrors the `option macho-arm64e on|off` request).
@@ -1659,6 +1666,7 @@ pub fn register_kuna_commands(status: &mut IfaceStatus) {
     );
     // (kuna) Nor this: an import a packer stripped from the import table.
     status.register_com(Box::new(crate::ifacedecomp::IfcMapImport), &["map", "import"]);
+    status.register_com(Box::new(crate::ifacedecomp::IfcMmioMask), &["map", "mmio-mask"]);
 }
 
 /// Join tokens with single spaces — C++ `joinTokens(tokens,0,tokens.size())`.

@@ -417,7 +417,9 @@ pub struct Insn {
     pub len: u32,
     /// Flow class projected from the emitted p-code (NOT a separate API result).
     pub flow: Flow,
-    /// Static control targets (`getFlows`): branch/call destination VMAs.
+    /// How many of `flows`, from the first, are direct callees.
+    pub(crate) call_count: u16,
+    /// Static targets (`getFlows`), with direct calls before same-function branches.
     pub flows: Targets,
     /// The decoded mnemonic (from a capturing `AssemblyEmit`).
     pub mnemonic: Mnemonic,
@@ -454,7 +456,9 @@ pub struct InsnLite {
     pub len: u32,
     /// Flow class projected from the emitted p-code.
     pub flow: Flow,
-    /// Static control targets (`getFlows`): branch/call destination VMAs.
+    /// How many of `flows`, from the first, are direct callees.
+    pub(crate) call_count: u16,
+    /// Static targets (`getFlows`), with direct calls before same-function branches.
     pub flows: Targets,
     /// The decoded mnemonic (empty when the walk captured no assembly).
     pub mnemonic: Mnemonic,
@@ -470,12 +474,24 @@ impl Insn {
     pub fn fall_through(&self) -> Option<u64> {
         self.flow.has_fallthrough.then(|| self.addr.wrapping_add(u64::from(self.len)))
     }
+
+    pub(crate) fn calls(&self) -> &[u64] {
+        &self.flows[..usize::from(self.call_count)]
+    }
+
+    pub(crate) fn branches(&self) -> &[u64] {
+        &self.flows[usize::from(self.call_count)..]
+    }
 }
 
 impl InsnLite {
     /// See [`Insn::fall_through`].
     pub fn fall_through(&self) -> Option<u64> {
         self.flow.has_fallthrough.then(|| self.addr.wrapping_add(u64::from(self.len)))
+    }
+
+    pub(crate) fn calls(&self) -> &[u64] {
+        &self.flows[..usize::from(self.call_count)]
     }
 }
 
@@ -484,6 +500,7 @@ impl From<InsnLite> for Insn {
         Insn {
             addr: lite.addr,
             len: lite.len,
+            call_count: lite.call_count,
             flow: lite.flow,
             flows: lite.flows,
             mnemonic: lite.mnemonic,
@@ -509,6 +526,7 @@ mod fall_through_tests {
             addr,
             len,
             flow: FlowType { has_fallthrough, ..Default::default() }.into(),
+            call_count: 0,
             flows: Default::default(),
             mnemonic: "".into(),
             operands: Default::default(),

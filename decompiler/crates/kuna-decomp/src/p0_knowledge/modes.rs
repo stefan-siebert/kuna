@@ -352,6 +352,16 @@ pub fn mode_overrides(name: &str) -> Option<&'static [(&'static str, &'static st
     MODE_TABLE.iter().find(|m| m.name == name && !m.automatic).map(|m| m.overrides)
 }
 
+/// Preset overrides for an already loaded program. File selection and the
+/// PPC32 ABI import walk belong to the next file load in the console.
+pub fn loaded_program_overrides<'a>(
+    overrides: &'a [(&'static str, &'static str)],
+) -> impl Iterator<Item = (&'static str, &'static str)> + 'a {
+    overrides.iter().copied().filter(|(name, _)| {
+        !matches!(*name, "macho-arm64e" | "ppc32picimports")
+    })
+}
+
 /// The shipped mode names, in table order.
 pub fn mode_names() -> impl Iterator<Item = &'static str> {
     MODE_TABLE.iter().map(|m| m.name)
@@ -556,15 +566,14 @@ mod tests {
         /// `rustprobestack` did not clear its default wall-time confidence bounds.
         /// `highsliceguard` added 10.8% CPU time when recovering the upstream table.
         /// `rustarrayzero` missed the initial default-on CPU median budget.
-        /// `bytestorewidth` decides from byte content alone, which cannot tell an
-        /// integer from a string chunk; on, an escape-holding stack string is no
-        /// longer joined into `builtin_strncpy`.
+        /// `jnicalls` resolved one Java call across 13 real APK libraries and
+        /// added 8.4% instructions on an ARM `libmonodroid.so` under 500 KiB.
         const EXCLUDED_ON_PURPOSE: &[&str] =
             &["dwarf_lines",
               "nulterminator", "msvcstrappend",
               "structdefs", "indirectonly", "protoorder", "stackalias", "stackviews", "bejoin",
               "mixedtailret", "varargsharedfloat", "callarrayextent",
-              "armconstshift", "wrapadd", "regsigned", "x86listingswitch", "callwide", "rustprobestack", "highsliceguard", "rustarrayzero", "bytestorewidth",
+              "armconstshift", "wrapadd", "regsigned", "x86listingswitch", "callwide", "rustprobestack", "highsliceguard", "rustarrayzero",
               // `lazyfuncs` changes no output, but its saving is a single-function
               // property: the whole-binary surfaces the presets drive (decompile-all,
               // the web front-end, the benchmark) materialize every target they walk
@@ -580,7 +589,14 @@ mod tests {
               // return. On the decbench corpus the preset's ordering matched the
               // source's control flow in 9 fewer O2 and 82 fewer O0 functions
               // than the default ordering, and in none more.
-              "regionedgeorder"];
+              "regionedgeorder",
+              "jnicalls",
+              // `retpop` states pops that are right, but over 604 i386 crackmes
+              // PEs the right offsets dropped arguments the guessed ones print
+              // at 449 call sites (a GCC SjLj function's stored stack pointer
+              // makes the outgoing slots aliases; an MSVC double's 8-byte slots
+              // absorb other calls' arguments), against 1,638 it gained.
+              "retpop"];
 
         /// Default-off options that predate this test and are **not** in the preset,
         /// i.e. are currently unreachable on the default path. Each is a genuine open
@@ -599,6 +615,9 @@ mod tests {
         /// `gopairreturns` remains explicit while aggregate ABI interactions across
         /// Go corpus sizes are evaluated for automatic selection.
         const UNEVALUATED: &[&str] = &[
+            // `gostringargs` regroups every verified Go string input and its
+            // callers' locals; it ships as an explicit opt-in without a preset sweep.
+            "gostringargs",
             // Stack-address liveness can be incidental; synthetic regressions and
             // a local speed measurement do not justify a broad preset flip.
             "stackaddrargtrial",
@@ -636,6 +655,9 @@ mod tests {
             // preset sweep or speed measurement needed before changing the
             // default output for every aggressive-mode decompile.
             "bytearrayc",
+            // Allocation recovery selects the ordinary function-lifetime stack
+            // model; arbitrary stack switching remains outside that model.
+            "stackalloc",
         ];
 
         let agg = mode_overrides("aggressive").unwrap();

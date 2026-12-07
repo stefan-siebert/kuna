@@ -145,8 +145,10 @@ impl OptionRegionStructure {
 /// `BlockBasic::negateCondition` (a loop-condition orientation flip), realized by
 /// the caller via [`Funcdata::block_basic_negate_lastop`] exactly as the
 /// `CollapseStructure` path does.  Returns `Ok((false, _))` if the graph could not
-/// be collapsed to a single structured root (the caller re-seeds and falls back to
-/// `CollapseStructure` — the flips are then irrelevant and discarded).  Never panics.
+/// be collapsed to a single structured root, or when a fold moved a jump
+/// ([`crate::p8_structure::kuna_foldentry`]; a debug build panics there) (the caller
+/// re-seeds and falls back to `CollapseStructure` — the flips are then irrelevant
+/// and discarded).
 pub fn run_region_structurer(
     data: &mut Funcdata,
     deadline: Option<std::time::Instant>,
@@ -218,7 +220,7 @@ pub fn run_region_structurer(
     // exits (`regionlooprefine`); only its cyclic regions are read, and only
     // once a loop needs refining.  A failure to identify regions is non-fatal:
     // the structurer still runs on the sblocks topology (honest-partial).
-    let region_id = loop_refine.then(|| {
+    let mut region_id = loop_refine.then(|| {
         let mut ri = crate::p7_regions::kuna_regionid::KunaRegionIdentifier::new();
         let built = ri.build_from_block_graph(data).is_ok();
         (ri, built)
@@ -242,19 +244,70 @@ pub fn run_region_structurer(
         FxHashMap::default()
     };
 
+    // (kuna `stackalloc`) Each proved native stack lifetime is structured first,
+    // as its own region, with the loops whose heads it holds.
+    let regions = crate::blockaction::seed_stack_scope_regions(data)?;
+    let mut scoped_flips = Vec::new();
+    let mut changed = false;
+    let mut outer_loops = None;
+    if !regions.is_empty() {
+        let mut cyclic_loops = match region_id.take() {
+            Some((mut ri, built)) => {
+                if built {
+                    let _ = ri.compute_cyclic();
+                }
+                ri.cyclic_loops()
+            }
+            None => Vec::new(),
+        };
+        for region in regions {
+            let inner_complex = region.complex_blocks(&complex_blocks);
+            let inner_condfold = region.condition_sets(&condfold_sets);
+            let inner_addresses: FxHashMap<_, _> = bb_addr.iter()
+                .filter(|(block, _)| region.contains(block)).map(|(&block, &address)| (block, address)).collect();
+            let (inner_loops, remaining): (Vec<_>, Vec<_>) = cyclic_loops.into_iter()
+                .partition(|loop_region| inner_addresses.values().any(|&address| address == loop_region.head_addr));
+            cyclic_loops = remaining;
+            let mut inner = RegionStructurer::new(data.sblocks_mut(), region.graph)
+                .with_complex_blocks(inner_complex)
+                .with_condfold_sets(inner_condfold)
+                .with_cyclic_loops(loop_refine, inner_loops, inner_addresses)
+                .with_edge_order(edge_order)
+                .with_loop_cond(loop_cond);
+            if !inner.structure(deadline)? {
+                return Ok((false, Vec::new(), false));
+            }
+            scoped_flips.extend(inner.take_pending_flips());
+            changed |= inner.cond_used.get();
+        }
+        outer_loops = Some(cyclic_loops);
+    }
+
     // ---- 2. Structure the seeded sblocks graph -------------------------------
     let sroot = data.sblocks_root();
     let graph = data.sblocks_mut();
-    let mut st = RegionStructurer::new(graph, sroot)
+    let st = RegionStructurer::new(graph, sroot)
         .with_switch_maps(switch_blocks, switch_case_edges)
         .with_complex_blocks(complex_blocks)
-        .with_condfold_sets(condfold_sets)
-        .with_loop_refine(loop_refine, region_id, bb_addr)
-        .with_edge_order(edge_order)
-        .with_loop_cond(loop_cond);
+        .with_condfold_sets(condfold_sets);
+    let st = match outer_loops {
+        Some(cyclic_loops) => st.with_cyclic_loops(loop_refine, cyclic_loops, bb_addr),
+        None => st.with_loop_refine(loop_refine, region_id, bb_addr),
+    };
+    let mut st = st.with_edge_order(edge_order).with_loop_cond(loop_cond);
     let ok = st.structure(deadline)?;
-    let flips = if ok { st.take_pending_flips() } else { Vec::new() };
-    let changed = st.cond_used.get();
+    let mut flips = if ok { st.take_pending_flips() } else { Vec::new() };
+    let changed = changed || st.cond_used.get();
+    let ok = ok && crate::p8_structure::kuna_foldentry::kept(data, "the region structurer");
+    if !ok {
+        flips.clear();
+    } else if !scoped_flips.is_empty() {
+        if flips.is_empty() {
+            flips = scoped_flips;
+        } else {
+            flips.extend(scoped_flips);
+        }
+    }
     if std::env::var_os("KUNA_RS_DEBUG").is_some() {
         eprintln!("[rs] structure -> ok={ok} flips={}", flips.len());
     }
@@ -273,7 +326,7 @@ pub fn run_region_structurer(
 /// each switch's first out-edge to every target as `(outindex, isdefault)` (C++
 /// `getInIndex` returns the first matching in-edge).
 #[allow(clippy::type_complexity)]
-fn compute_switch_maps(
+pub(crate) fn compute_switch_maps(
     data: &Funcdata,
 ) -> (
     std::collections::BTreeMap<BlockId, usize>,
@@ -492,6 +545,21 @@ impl<'a> RegionStructurer<'a> {
     ) -> Self {
         self.loop_refine = loop_refine;
         self.region_id = region_id;
+        self.bb_addr = bb_addr;
+        self
+    }
+
+    /// Attach the cyclic loop-successor refinement gate with cyclic loops
+    /// already computed (a stack lifetime region's share of them).
+    fn with_cyclic_loops(
+        mut self,
+        loop_refine: bool,
+        cyclic_loops: Vec<crate::p7_regions::kuna_regionid::KunaCyclicLoop>,
+        bb_addr: FxHashMap<BlockId, uintb>,
+    ) -> Self {
+        self.loop_refine = loop_refine;
+        self.cyclic_loops = cyclic_loops.into_iter().map(|l| (l.head_addr, l)).collect();
+        self.region_id = None;
         self.bb_addr = bb_addr;
         self
     }
@@ -1357,9 +1425,15 @@ impl<'a> RegionStructurer<'a> {
         // leaving elsewhere or continuing an outer loop the fold declines.
         // A case's backedge to itself (a folded inner dispatch loop) is internal
         // too: folding it as a continue would drop that inner loop.
+        // A case entered from outside the switch is not a continue case either:
+        // the fold would move that outside jump onto the switch head, so it is
+        // left to the exit rule (`ruleBlockSwitch` makes it the exit).
         let is_continue_case = |s: &Self, c: BlockId| -> bool {
             let cb = s.graph.block(c);
-            cb.size_out() == 1 && cb.is_back_edge_out(0) && ![bl, c].contains(&cb.get_out(0))
+            cb.size_out() == 1
+                && cb.is_back_edge_out(0)
+                && ![bl, c].contains(&cb.get_out(0))
+                && (0..cb.size_in()).all(|j| cb.get_in(j) == bl)
         };
 
         // --- Find the "obvious" exit block (ruleBlockSwitch first loop) ---------
@@ -3376,6 +3450,15 @@ mod tests {
                 assert_eq!((g.block(sw).size_out(), g.block(sw).get_out(0)), (1, sw));
             }
         }
+    }
+
+    #[test]
+    fn a_continue_case_entered_from_outside_is_the_exit() {
+        let edges = [(0, 1), (1, 2), (1, 3), (2, 3), (2, 4), (3, 0)];
+        let (mut g, root, b) = switch_graph(5, &edges, &[3]);
+        let sw = fold_switch(&mut g, root, &b).unwrap();
+        assert_eq!((g.block(sw).size_out(), g.block(sw).get_out(0)), (1, b[3]));
+        assert_eq!((g.block(b[1]).size_out(), g.side_entries), (2, 0));
     }
 
     #[test]

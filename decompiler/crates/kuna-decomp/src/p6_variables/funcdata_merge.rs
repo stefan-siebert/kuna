@@ -372,6 +372,10 @@ fn copy_pair_writes(
         let (blk, point) = MergeContext::op_cover_point(data, op);
         writes.entry(blk).or_default().push(point);
     }
+    for op in super::kuna_overlapwrites::overlapping_writes(data, high) {
+        let (blk, point) = MergeContext::op_cover_point(data, op);
+        writes.entry(blk).or_default().push(point);
+    }
     writes
 }
 
@@ -417,6 +421,9 @@ impl MergeContext for Funcdata {
     }
     fn stack_copy_moves_write(&self, storage: HighVariableId, value: HighVariableId) -> bool {
         crate::p6_variables::kuna_stackvalueorder::moves_write(self, storage, value)
+    }
+    fn slot_load_sees_write(&self, slot: HighVariableId, value: HighVariableId) -> bool {
+        crate::p6_variables::kuna_slotloadorder::load_sees_write(self, slot, value)
     }
     fn high_is_input(&mut self, high: HighVariableId) -> bool {
         self.with_high_split(|hb, ctx| hb.get_mut(high).map(|h| h.is_input(ctx)).unwrap_or(false))
@@ -796,6 +803,23 @@ impl MergeContext for Funcdata {
             .map(|s| s.get_type() == spacetype::IPTR_INTERNAL)
             .unwrap_or(false)
     }
+    fn vn_is_persist(&self, vn: VarnodeId) -> bool {
+        self.vbank().get(vn).is_some_and(|v| v.is_persist())
+    }
+    fn vn_stack_homes(&self, vn: VarnodeId) -> Vec<(u64, int4)> {
+        let Some(stack) = self.get_arch().manage().get_stack_space() else { return Vec::new() };
+        let on_stack = |a: &Address| a.get_space().is_some_and(|s| s.get_index() == stack.get_index());
+        let mut out = Vec::new();
+        if let Some(v) = self.vbank().get(vn).filter(|v| on_stack(v.get_addr())) {
+            out.push((v.get_offset(), v.get_size()));
+        }
+        for source in self.kuna_storage_sources(vn) {
+            if on_stack(&source.address) && !out.contains(&(source.address.get_offset(), source.size)) {
+                out.push((source.address.get_offset(), source.size));
+            }
+        }
+        out
+    }
     fn vn_has_cover_flag(&self, vn: VarnodeId) -> bool {
         self.vbank().get(vn).map(|v| v.has_cover()).unwrap_or(false)
     }
@@ -963,6 +987,9 @@ impl MergeContext for Funcdata {
         let parent = self.obank().get(op).and_then(|o| o.get_parent()).expect("op_insert_end_pred: no parent");
         let pred = self.bblocks_ref().block(parent).get_in(slot);
         Funcdata::op_insert_end(self, copyop, pred);
+    }
+    fn op_not_printed(&self, op: OpId) -> bool {
+        self.obank().get(op).is_some_and(|o| o.not_printed())
     }
     fn op_mark_non_printing(&mut self, op: OpId) {
         self.op_mark_non_printing_pub(op);

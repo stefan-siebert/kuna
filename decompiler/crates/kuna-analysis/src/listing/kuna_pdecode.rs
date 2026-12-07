@@ -569,6 +569,7 @@ impl LaneInsns {
             addr,
             len: row.len(),
             flow: row.flow(),
+            call_count: Row::call_count(row.flow(), row.target(addr).is_some()),
             flows: row.target(addr).map_or_else(Targets::new, |target| Targets::from([target])),
             mnemonic: Mnemonic::from_shared(self.mnemonics.text(row.mnemonic())),
             operands: Operands::from_shared(self.operands.text(row.operands())),
@@ -598,7 +599,7 @@ impl InsnSink for LaneInsns {
     fn record(&mut self, insn: InsnLite) {
         self.seen.insert(insn.addr);
         let addr = insn.addr;
-        let row = Row::target_field(addr, addr, insn.len, &insn.flows, false).and_then(|target| {
+        let row = Row::target_field(addr, addr, insn.len, insn.flow, insn.call_count, &insn.flows, false).and_then(|target| {
             let mnemonic = self.mnemonics.number(insn.mnemonic.as_str(), insn.mnemonic.shared())?;
             let operands = self.operands.number(insn.operands.as_str(), insn.operands.shared())?;
             Some(Row::new(target, insn.len, insn.flow, u16::try_from(mnemonic).ok()?, operands))
@@ -1308,7 +1309,8 @@ fn probe(kit: &Kit, inputs: &ParallelInputs<'_>) -> Result<(), Refusal> {
                     super::classify::classify(&a.ops, vma, a.len),
                     super::classify::classify(&b.ops, vma, b.len),
                 );
-                if ca.flow != cb.flow || ca.flows != cb.flows || ca.fall_through != cb.fall_through
+                if ca.flow != cb.flow || ca.call_count != cb.call_count
+                    || ca.flows != cb.flows || ca.fall_through != cb.fall_through
                 {
                     return Err(Refusal::KitDisagrees);
                 }
@@ -1452,6 +1454,7 @@ pub(super) fn compare(parallel: &WalkState, serial: &WalkState) -> usize {
                 if a.len != b.len
                     || a.fall_through() != b.fall_through()
                     || a.flow != b.flow
+                    || a.call_count != b.call_count
                     || a.flows != b.flows
                     || a.mnemonic != b.mnemonic
                     || a.operands != b.operands
@@ -1681,6 +1684,7 @@ mod tests {
             addr,
             len,
             flow: crate::listing::FlowType { has_fallthrough: true, ..Default::default() }.into(),
+            call_count: 0,
             flows: Default::default(),
             mnemonic: String::new().into(),
             operands: Default::default(),

@@ -4,7 +4,8 @@
 //! signed distance from the key, and the mnemonic and the operand text as
 //! numbers in two [`TextTable`]s. Whoever keeps rows keeps the tables, and
 //! keeps whole every record a row cannot state -- several static targets or
-//! one farther than 2 GiB, captured p-code, a length of 31 bytes or more, an
+//! one farther than 2 GiB, a target that is a callee of an instruction whose
+//! flow does not say it calls directly, or the reverse, captured p-code, a length of 31 bytes or more, an
 //! address that is not its key, a mnemonic past the 65,535th distinct one --
 //! with the row pointing at it. Nothing is rounded or dropped to make a record
 //! fit.
@@ -95,10 +96,25 @@ pub(super) struct Row {
 const _: () = assert!(size_of::<Row>() == 12);
 
 impl Row {
-    /// Whether a row can state a record of this address, length and targets
-    /// filed under `key` -- the text aside: the target field it would carry.
-    pub(super) fn target_field(key: u64, addr: u64, len: u32, flows: &[u64], has_pcode: bool) -> Option<u32> {
-        if addr != key || has_pcode || len >= u32::from(WHOLE) {
+    /// How many of a row's targets are callees: its one target is when the
+    /// flow calls and the call is not computed.
+    pub(super) fn call_count(flow: Flow, has_target: bool) -> u16 {
+        u16::from(has_target && flow.is_call && !flow.is_computed)
+    }
+
+    /// Whether a row can state a record of this address, length, flow and
+    /// targets filed under `key` -- the text aside: the target field it would
+    /// carry.
+    pub(super) fn target_field(
+        key: u64,
+        addr: u64,
+        len: u32,
+        flow: Flow,
+        call_count: u16,
+        flows: &[u64],
+        has_pcode: bool,
+    ) -> Option<u32> {
+        if addr != key || has_pcode || len >= u32::from(WHOLE) || call_count != Self::call_count(flow, !flows.is_empty()) {
             return None;
         }
         match flows {
@@ -169,7 +185,7 @@ mod tests {
         let key = 0x1_4000_1000u64;
         for target in [None, Some(key + 5), Some(key - 0x7fff_ffff), Some(key + 0x7fff_ffff)] {
             let flows: Vec<u64> = target.into_iter().collect();
-            let field = Row::target_field(key, key, 30, &flows, false).unwrap();
+            let field = Row::target_field(key, key, 30, flow, Row::call_count(flow, target.is_some()), &flows, false).unwrap();
             let row = Row::new(field, 30, flow, 65_535, u32::MAX);
             assert!(!row.is_whole());
             assert_eq!((row.len(), row.flow(), row.target(key)), (30, flow, target));
@@ -178,12 +194,16 @@ mod tests {
             assert_eq!((moved.mnemonic(), moved.operands(), moved.target(key)), (7, 9, target));
         }
         // What a row does not state.
-        assert!(Row::target_field(key, key + 1, 4, &[], false).is_none(), "an address that is not the key");
-        assert!(Row::target_field(key, key, 4, &[], true).is_none(), "captured p-code");
-        assert!(Row::target_field(key, key, 31, &[], false).is_none(), "thirty-one bytes");
-        assert!(Row::target_field(key, key, 4, &[key + 1, key + 2], false).is_none(), "two targets");
-        assert!(Row::target_field(key, key, 4, &[key + 0x8000_0000], false).is_none(), "past 2 GiB");
-        assert!(Row::target_field(key, key, 4, &[key - 0x8000_0000], false).is_none(), "the value that means none");
+        assert!(Row::target_field(key, key + 1, 4, flow, 0, &[], false).is_none(), "an address that is not the key");
+        assert!(Row::target_field(key, key, 4, flow, 0, &[], true).is_none(), "captured p-code");
+        assert!(Row::target_field(key, key, 31, flow, 0, &[], false).is_none(), "thirty-one bytes");
+        assert!(Row::target_field(key, key, 4, flow, 1, &[key + 1, key + 2], false).is_none(), "two targets");
+        assert!(Row::target_field(key, key, 4, flow, 1, &[key + 0x8000_0000], false).is_none(), "past 2 GiB");
+        assert!(Row::target_field(key, key, 4, flow, 1, &[key - 0x8000_0000], false).is_none(), "the value that means none");
+        assert!(Row::target_field(key, key, 4, flow, 0, &[key + 5], false).is_none(), "a callee the flow calls, counted as a branch");
+        let branch: Flow = FlowType { kind: FlowKind::ConditionalBranch, is_jump: true, ..Default::default() }.into();
+        assert!(Row::target_field(key, key, 4, branch, 1, &[key + 5], false).is_none(), "a callee of a flow that does not call");
+        assert!(Row::target_field(key, key, 4, branch, 0, &[key + 5], false).is_some());
         let whole = Row::whole(123_456);
         assert!(whole.is_whole());
         assert_eq!(whole.slot(), 123_456);
