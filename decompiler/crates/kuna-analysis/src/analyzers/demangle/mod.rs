@@ -82,6 +82,7 @@
 pub mod kuna_cppsig;
 // (kuna) Swift demangling (`$s` stable mangling + the ObjC runtime's `_Tt` names).
 pub mod kuna_swift;
+pub(crate) mod kuna_bounded;
 mod kuna_msvcsig;
 
 /// `GnuDemangler.GLOBAL_PREFIX` (`GnuDemangler.java:35`).
@@ -220,11 +221,9 @@ pub fn demangle_raw(raw: &str) -> Option<String> {
     }
 
     // Itanium C++.
-    if let Ok(sym) = cpp_demangle::Symbol::new(raw) {
-        if let Ok(d) = sym.demangle() {
-            if !d.is_empty() && d != raw {
-                return Some(d);
-            }
+    if let Some(d) = kuna_bounded::itanium(raw, &cpp_demangle::DemangleOptions::default()) {
+        if !d.is_empty() && d != raw {
+            return Some(d);
         }
     }
 
@@ -252,11 +251,14 @@ fn rust_spelling(demangled: &rustc_demangle::Demangle<'_>) -> String {
                     && digits.bytes().all(|b| b.is_ascii_hexdigit())
                     && !crate::sourcelang::is_legacy_rust_hash_digits(digits)
             });
-    if uppercase_tail {
-        demangled.to_string()
+    let spelled = if uppercase_tail {
+        kuna_bounded::rust(raw, format_args!("{demangled}"))
     } else {
-        format!("{demangled:#}")
-    }
+        kuna_bounded::rust(raw, format_args!("{demangled:#}"))
+    };
+    // Out of proportion: the name as it is, which every caller takes for "not
+    // demangled".
+    spelled.unwrap_or_else(|| raw.to_string())
 }
 
 /// Reduce a demangled **Rust** path to a plain `::`-separated one.
@@ -422,15 +424,13 @@ pub fn demangle_name(raw: &str) -> Option<String> {
     }
 
     // Itanium C++, name-only options.
-    if let Ok(sym) = cpp_demangle::Symbol::new(raw) {
-        let opts = cpp_demangle::DemangleOptions::new()
-            .no_params()
-            .no_return_type();
-        if let Ok(d) = sym.demangle_with_options(&opts) {
-            let reduced = strip_legacy_rust_hash(&strip_bracket_groups(&name_anonymous_namespaces(&d)));
-            if !reduced.is_empty() && reduced != raw {
-                return Some(reduced);
-            }
+    let opts = cpp_demangle::DemangleOptions::new()
+        .no_params()
+        .no_return_type();
+    if let Some(d) = kuna_bounded::itanium(raw, &opts) {
+        let reduced = strip_legacy_rust_hash(&strip_bracket_groups(&name_anonymous_namespaces(&d)));
+        if !reduced.is_empty() && reduced != raw {
+            return Some(reduced);
         }
     }
 
@@ -776,8 +776,10 @@ pub fn demangle_typeinfo_name(typeinfo_name: &str) -> Option<String> {
     if typeinfo_name.is_empty() {
         return None;
     }
-    let sym = cpp_demangle::Symbol::new(format!("_ZTS{typeinfo_name}")).ok()?;
-    let d = sym.demangle().ok()?;
+    let d = kuna_bounded::itanium(
+        &format!("_ZTS{typeinfo_name}"),
+        &cpp_demangle::DemangleOptions::default(),
+    )?;
     let class = d.strip_prefix(RENDERED)?.trim();
     if class.is_empty() {
         None
@@ -1274,5 +1276,38 @@ mod tests {
         ] {
             assert_eq!(demangle_name(raw).as_deref(), Some(want), "raw {raw:?}");
         }
+    }
+
+    /// Every level holds the one below it ten times: 1 KB, 10 KB, 100 KB, …
+    fn growing(levels: usize) -> String {
+        let mut name = String::from("1aIiE");
+        for level in 0..levels {
+            // `a` is S_, `a<int>` S0_, `b` S1_, `b<…>` S2_, and so on.
+            let below = char::from_digit(2 * level as u32, 36).unwrap().to_ascii_uppercase();
+            name.push_str("1bI");
+            name.push_str(&format!("S{below}_").repeat(10));
+            name.push('E');
+        }
+        name
+    }
+
+    #[test]
+    fn a_name_made_to_grow_is_not_demangled() {
+        assert!(demangle_raw(&format!("_Z1f{}", growing(1))).is_some());
+        for levels in 5..=6 {
+            let raw = format!("_Z1f{}", growing(levels));
+            assert_eq!(demangle_raw(&raw), None);
+            // Its class is the scope here, so the name-only form writes it too.
+            let member = format!("_ZN{}1gEv", growing(levels));
+            assert_eq!(demangle_raw(&member), None);
+            assert_eq!(demangle_name(&member), None);
+        }
+    }
+
+    #[test]
+    fn a_typeinfo_name_made_to_grow_is_not_demangled() {
+        assert_eq!(demangle_typeinfo_name("1aI1bIiEE").as_deref(), Some("a<b<int> >"));
+        assert!(demangle_typeinfo_name(&format!("N{}E", growing(1))).is_some());
+        assert_eq!(demangle_typeinfo_name(&format!("N{}E", growing(6))), None);
     }
 }

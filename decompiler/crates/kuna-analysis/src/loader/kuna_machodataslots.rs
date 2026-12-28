@@ -77,11 +77,11 @@ fn itanium_is_data(name: &str) -> bool {
     if name.starts_with("_ZTH") || name.starts_with("_ZTW") {
         return false;
     }
-    let Ok(sym) = cpp_demangle::Symbol::new(name) else { return false };
     let full = cpp_demangle::DemangleOptions::new();
     let bare = cpp_demangle::DemangleOptions::new().no_params();
-    match (sym.demangle_with_options(&full), sym.demangle_with_options(&bare)) {
-        (Ok(full), Ok(bare)) => full == bare,
+    let spelled = |options| crate::demangle::kuna_bounded::itanium(name, options);
+    match (spelled(&full), spelled(&bare)) {
+        (Some(full), Some(bare)) => full == bare,
         _ => false,
     }
 }
