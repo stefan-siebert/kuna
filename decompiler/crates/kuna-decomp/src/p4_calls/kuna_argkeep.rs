@@ -504,11 +504,11 @@ fn carried_from(data: &Funcdata, first: OpId, reader: Option<OpId>) -> Option<Op
 }
 
 /// Does the call `reader` have a value for every argument register its
-/// convention puts before `[addr, addr+size)`: one this function writes, or one
+/// convention puts before the one holding `addr`: one this function writes, or one
 /// carried to it across earlier calls the argkeep evidence lets it through?
 /// Only then does a register an earlier call gives up reach `reader`'s list,
 /// which ends at the first register it has no value for.
-fn fills_before(data: &Funcdata, reader: OpId, addr: &Address, size: int4) -> bool {
+fn fills_before(data: &Funcdata, reader: OpId, addr: &Address) -> bool {
     let Some(fc) = data.get_call_specs_index(reader).map(|i| data.get_call_specs(i)) else { return false };
     let Some(o) = data.obank().get(reader) else { return false };
     let Some(model) = model_of(data, fc) else { return false };
@@ -641,7 +641,7 @@ pub fn release_carried(data: &mut Funcdata, idx: int4) {
             let t = data.get_call_specs(idx).active_input().get_trial(i);
             (t.get_address().clone(), t.get_size())
         };
-        let handed = carried(data, op, vn, &addr, size, None).is_some_and(|r| fills_before(data, r, &addr, size));
+        let handed = carried(data, op, vn, &addr, size, None).is_some_and(|r| fills_before(data, r, &addr));
         if !handed && !carries_in {
             return;
         }

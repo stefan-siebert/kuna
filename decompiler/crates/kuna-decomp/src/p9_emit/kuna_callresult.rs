@@ -7,7 +7,7 @@ use crate::context::OpId;
 use crate::dtype::{type_metatype, Datatype};
 use crate::funcdata::Funcdata;
 use crate::kuna_lang::OutLang;
-use crate::printc::{declarator_parts, op_key, tokens, PrintC};
+use crate::printc::{declarator_parts, op_key, PrintC};
 use crate::printlanguage::{Atom, SyntaxHighlight, TagType};
 use kuna_base::address::Address;
 use kuna_base::space::spacetype;
